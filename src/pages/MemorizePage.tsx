@@ -114,6 +114,11 @@ export function MemorizePage() {
   return (
     <div className="space-y-4" data-testid="memorize-page">
       <PageHeader back={{ to: `/dialogues/${dialogue.id}`, label: '대화문' }} title={dialogue.title} description="대화문을 통째로 외워요. 단계마다 빈칸이 늘어나요." />
+      {dialogue.archivedAt && (
+        <p className="mb-3 rounded-xl bg-canvas p-2.5 text-sm text-muted" data-testid="memorize-archived">
+          보관된 Day 자료예요 · 오늘 복습에는 나오지 않아요. 연습은 계속할 수 있고, 진도는 이 대화문에만 기록돼요.
+        </p>
+      )}
 
       {reviewState && progress?.memorized && (
         <ReviewCard

@@ -214,8 +214,13 @@ describe('Day 2: 기존 자료(문장 2개)와 학습·복습 기록 보존', ()
     // 'Day 자료 만들기'는 이미 자료가 있어 동작하지 않고, 아무것도 바뀌지 않는다
     expect(await pc.makeDay('d2')).toBe(false);
     await pc.start();
-    expect(await store.setDayExcluded('d2', view.candidates[0].id, true)).toBe('has_material');
     expect(await snapshot()).toEqual(before);
+    // 빼기는 새로 만들 자료의 재료에만 영향: 뺀 문장 기록만 바뀌고, 기존 자료의 문장·대화문·기록과 화면 번호는 그대로
+    expect(await store.setDayExcluded('d2', 'u1', true)).toBe('ok');
+    const afterEx = await snapshot();
+    expect({ ...afterEx, meta: afterEx.meta.filter((m) => m.key !== 'dayExclusions') }).toEqual({ ...before, meta: before.meta.filter((m) => m.key !== 'dayExclusions') });
+    const view2 = dayViewOf(material, await db.learningItems.where('videoId').equals('d2').toArray(), [dlg as never], record, await store.getDayExcluded('d2'));
+    expect([...view2.numbering.entries()]).toEqual([['u1', 1], ['u2', 2]]);
   });
 });
 
@@ -330,8 +335,10 @@ describe('확인 필요 문장: 기본 제외 → 사용자가 확인하면 포�
     await addKeySentence(repos, 'r3', { english: 'My own sentence number 18.', origin: 'manual' }, { day: true });
     await store.setDayReviewConfirmed('r3', id, true);
     await expect(addKeySentence(repos, 'r3', { english: 'One more sentence here.', origin: 'manual' }, { day: true })).rejects.toThrow(/20개/);
-    // Day 자료가 이미 있으면 바꾸지 않음
-    await db.dialogues.add({ id: 'dlg-day-x', createdAt: T, updatedAt: T, kind: 'original', videoId: 'r3', sourceVideoIds: [], orderInVideo: 1, title: 'x', situation: '', lines: [], expressionIds: [], generatedBy: 'ai', isFavorite: false } as never);
-    expect(await store.setDayReviewConfirmed('r3', id, false)).toBe('has_material');
+    // Day 자료가 이미 있어도 확인·취소는 된다 (새로 만들 자료의 재료에만 영향) — 대화문은 그대로
+    const dlg = { id: 'dlg-day-x', createdAt: T, updatedAt: T, kind: 'original', videoId: 'r3', sourceVideoIds: [], orderInVideo: 1, title: 'x', situation: '', lines: [], expressionIds: [], generatedBy: 'ai', isFavorite: false };
+    await db.dialogues.add(dlg as never);
+    expect(await store.setDayReviewConfirmed('r3', id, false)).toBe('ok');
+    expect(await db.dialogues.get('dlg-day-x')).toEqual(dlg);
   });
 });

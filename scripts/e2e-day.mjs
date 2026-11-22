@@ -295,7 +295,18 @@ async function main() {
     const d40Body = d40[0]?.body ?? {};
     check('Day 40 자료 완료 · 요청에는 뺀 문장 없이 1개만 (원문 그대로)', made40 && same((d40Body.sentences ?? []).map((x) => [x.number, x.text]), [[1, 'I could use a little break.']]) && !JSON.stringify(d40.map((x) => x.body)).includes('Too long'));
     await page.waitForTimeout(500);
-    check('자료 생성 뒤: 빼기·다시 넣기 버튼 없음, 뺀 문장 목록은 그대로 표시', (await page.getByTestId('day-exclude').count()) === 0 && (await page.getByTestId('day-include').count()) === 0 && /Day 자료에 쓰지 않았어요/.test((await page.getByTestId('day-excluded').textContent()) ?? ''));
+    // 자료 생성 뒤에도 빼기·다시 넣기는 된다 — 새로 만들 자료(보관하고 새로 만들기)의 재료에만 영향, 저장된 자료·학습·복습 기록은 그대로
+    const keep40 = (db) => ({ dialogues: db.tables.dialogues.filter((d) => d.videoId === 'd40'), sentences: db.tables.keySentences.filter((x) => x.videoId === 'd40'), items: db.tables.learningItems.filter((x) => x.videoId === 'd40'), progress: db.tables.dialogueProgress, reviews: db.tables.reviewStates });
+    const before40 = keep40(await dumpDb(page));
+    check('자료 생성 뒤: 빼기·다시 넣기 버튼이 있고, 뺀 문장 목록은 그대로 표시 (기존 자료에 쓰지 않음)', (await page.getByTestId('key-sentence-card').filter({ hasText: 'Too long' }).getByTestId('day-include').count()) === 1 && (await page.getByTestId('day-exclude').count()) > 0 && /Day 자료에 쓰지 않았어요/.test((await page.getByTestId('day-excluded').textContent()) ?? ''));
+    await page.getByTestId('key-sentence-card').filter({ hasText: 'Too long' }).getByTestId('day-include').click();
+    await waitFor(async () => (await page.getByTestId('day-excluded').count()) === 0, 20, 300);
+    const mid40 = await dumpDb(page);
+    check('자료가 있어도 다시 넣기 → 뺀 문장 기록만 바뀌고 저장된 자료·문장·학습·복습 기록은 그대로', same(mid40.tables.appMeta.find((m) => m.key === 'dayExclusions')?.value, {}) && same(keep40(mid40), before40));
+    await page.getByTestId('key-sentence-card').filter({ hasText: 'Too long' }).getByTestId('day-exclude').click();
+    await waitFor(async () => (await page.getByTestId('day-excluded').count()) === 1, 20, 300);
+    const back40 = await dumpDb(page);
+    check('다시 빼기 → 뺀 문장 기록이 처음과 같고, 저장된 자료·기록은 그대로 · AI 요청 없음', same(back40.tables.appMeta.find((m) => m.key === 'dayExclusions')?.value, { d40: ['u40-2'] }) && same(keep40(back40), before40) && sends.filter((x) => x.videoId === 'dayForty040').length === d40.length);
     await page.screenshot({ path: `${SHOTS}/day-05-excluded.png`, fullPage: true });
 
     // ── 4. Day 12: 예전 Day 자료 그대로 ──

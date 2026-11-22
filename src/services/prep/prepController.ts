@@ -1,4 +1,6 @@
-import type { DayExclusionResult, PrepState } from '@/repositories/contentStore';
+import type { DayExclusionResult, DayRestoreResult, PrepState } from '@/repositories/contentStore';
+import { createId } from '@/utils/id';
+import { currentDayDialogue } from './packService';
 import { nextPacificMidnight } from '@/utils/pacific';
 import { computeRows, processVideo, summarizeRows, type PrepDeps, type PrepRow, type PrepStage, type PrepSummary } from './prepRunner';
 
@@ -269,7 +271,7 @@ export function createPrepController(deps: PrepControllerDeps) {
       const { rows } = await refresh();
       const row = rows.find((r) => r.video.id === videoId);
       if (!row || row.series !== 'day') return 'not_day';
-      if (row.status === 'ready') return 'has_material';
+      // Day 자료가 있어도 바꿀 수 있다 (새로 만들 자료의 재료에만 영향). 요청 대기·진행 중에는 막는다
       const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
       if (running || row.status === 'queued') return 'busy';
       const r = await deps.store.setDayExcluded(videoId, sentenceId, excluded);
@@ -284,10 +286,74 @@ export function createPrepController(deps: PrepControllerDeps) {
       const { rows } = await refresh();
       const row = rows.find((r) => r.video.id === videoId);
       if (!row || row.series !== 'day') return 'not_day';
-      if (row.status === 'ready') return 'has_material';
+      // Day 자료가 있어도 확인할 수 있다 (새로 만들 자료의 재료에만 영향). 요청 대기·진행 중에는 막는다
       const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
       if (running || row.status === 'queued') return 'busy';
       const r = await deps.store.setDayReviewConfirmed(videoId, sentenceId, confirmed);
+      await refresh();
+      return r;
+    },
+    /**
+     * '기존 자료 보관하고 새로 만들기' (Day 1~100 영상, 현재 Day 자료가 있을 때만).
+     * 작업 id: 같은 현재 자료에 대해 이미 있는 작업(실패해 다시 누름 등)이면 그 id를 다시 쓰고, 아니면 새로 발급한다.
+     * 대기·진행 중이면 아무것도 바꾸지 않는다 (중복 클릭). 기존 자료는 새 자료 저장이 성공할 때만 보관된다
+     */
+    async rebuildDay(videoId: string): Promise<{ status: 'ok'; jobId: string; reused: boolean } | { status: 'busy' | 'not_day' | 'no_material' }> {
+      const { rows } = await refresh();
+      const row = rows.find((r) => r.video.id === videoId);
+      if (!row || row.series !== 'day') return { status: 'not_day' };
+      if (!row.hasMaterial) return { status: 'no_material' };
+      const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
+      if (running || row.status === 'queued') return { status: 'busy' };
+      const current = currentDayDialogue((await deps.store.readPrepOverview()).dialogues, videoId);
+      if (!current) return { status: 'no_material' };
+      const at = (deps.now ?? (() => new Date()))().toISOString();
+      let out: { jobId: string; reused: boolean } = { jobId: '', reused: false };
+      await deps.store.updatePrep((s) => {
+        const prev = s.rebuild?.[videoId];
+        const reused = !!prev && prev.fromDialogueId === current.id;
+        const job = reused ? prev! : { jobId: (deps.newId ?? createId)(), fromDialogueId: current.id, createdAt: at };
+        out = { jobId: job.jobId, reused };
+        const videos = { ...s.videos };
+        const hadFailure = videos[videoId]?.stage === 'dayuser';
+        if (hadFailure) delete videos[videoId];
+        const heldNow = { ...(s.held ?? {}) };
+        delete heldNow[videoId];
+        return {
+          ...s, videos, held: heldNow,
+          queue: s.queue.includes(videoId) ? s.queue : [...s.queue, videoId],
+          manual: [...new Set([...(s.manual ?? []), videoId])],
+          retry: hadFailure ? [...new Set([...s.retry, videoId])] : s.retry,
+          rebuild: { ...(s.rebuild ?? {}), [videoId]: job },
+        };
+      });
+      await clearServerPause();
+      void api.start();
+      return { status: 'ok', ...out };
+    },
+    /**
+     * 보관 자료를 현재 자료로 되돌리기 (현재 자료는 보관). 아무것도 지우지 않는다.
+     * 요청 대기·진행 중이면 막고, 성공하면 남아 있던 다시 만들기 작업(이전 현재 자료 기준)은 지운다
+     */
+    async restoreDay(videoId: string, archivedId: string): Promise<DayRestoreResult | 'busy' | 'not_day'> {
+      const { rows } = await refresh();
+      const row = rows.find((r) => r.video.id === videoId);
+      if (!row || row.series !== 'day') return 'not_day';
+      const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
+      if (running || row.status === 'queued') return 'busy';
+      const current = currentDayDialogue((await deps.store.readPrepOverview()).dialogues, videoId);
+      if (!current) return 'not_found';
+      const r = await deps.store.restoreDayMaterial(videoId, archivedId, current.id, (deps.now ?? (() => new Date()))().toISOString());
+      if (r === 'ok') {
+        await deps.store.updatePrep((s) => {
+          if (!s.rebuild?.[videoId] && s.videos[videoId]?.stage !== 'dayuser') return s;
+          const rebuild = { ...(s.rebuild ?? {}) };
+          delete rebuild[videoId];
+          const videos = { ...s.videos };
+          if (videos[videoId]?.stage === 'dayuser') delete videos[videoId];
+          return { ...s, rebuild, videos };
+        });
+      }
       await refresh();
       return r;
     },

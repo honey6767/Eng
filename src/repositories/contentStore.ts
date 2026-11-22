@@ -4,7 +4,7 @@ import { currentTranscriptOf } from '@/services/days/numberedSentences';
 import type { AiTaskRequest } from '@/types/aiApi';
 import type { DayAssignment, Dialogue, DialogueProgress, Expression, ExtractionDraft, ExtractionJob, KeySentence, LearningItem, ReviewState, Transcript, Video } from '@/types/models';
 import { hasContent, type ContentContext, type ContentPlan } from '@/services/content/contentService';
-import { hasDayDialogue, type PackContext, type PackPlan } from '@/services/prep/packService';
+import { currentDayDialogue, dayDialoguesOf, dayMaterialRequestIds, hasDayDialogue, type PackContext, type PackPlan } from '@/services/prep/packService';
 
 /**
  * 학습 콘텐츠(문장·Chunk)·통합 대화문 저장소
@@ -48,7 +48,19 @@ export interface PrepState {
   autoPausedUntil?: string | null;
   /** Gemini 처리 실패로 대기열을 멈춤 — 사용자가 '이어서 만들기'를 누를 때까지 (앱을 다시 열어도 그대로) */
   stopped?: { code: string; message: string; at: string } | null;
+  /**
+   * '기존 자료 보관하고 새로 만들기' 작업 (영상별 1개). jobId는 작업마다 새로 발급하고, 같은 작업의 중복 클릭·재시도에만 같은 값을 쓴다.
+   * 요청 기록 키는 jobId로 만든다 → 이전 작업의 결과를 새 작업이 다시 쓰지 않는다. 성공·되돌리기 때 지운다
+   */
+  rebuild?: Record<string, DayRebuildJob>;
   updatedAt: string;
+}
+
+export interface DayRebuildJob {
+  jobId: string;
+  /** 작업을 시작할 때의 현재 Day 대화문 (저장 때 그대로일 때만 보관·저장) */
+  fromDialogueId: string;
+  createdAt: string;
 }
 
 export const emptyPrepState = (): PrepState => ({ allStarted: false, queue: [], videos: {}, retry: [], pausedUntil: null, pauseReason: null, pauseMessage: null, updatedAt: new Date(0).toISOString() });
@@ -70,6 +82,10 @@ export interface PrepOverview {
 
 /** 뺀 문장 바꾸기 결과 — ok 말고는 아무것도 바꾸지 않음 */
 export type DayExclusionResult = 'ok' | 'not_found' | 'not_user_sentence' | 'has_material';
+/** 기존 자료 보관 + 새 Day 자료 저장 결과 — changed: 현재 자료가 시작할 때와 달라 아무것도 쓰지 않음 · already: 같은 결과가 이미 저장됨 */
+export type DayRebuildApplyResult = { status: 'ok'; plan: PackPlan } | { status: 'changed' | 'already' | 'not_found' };
+/** 보관 자료 되돌리기 결과 — already: 이미 현재 자료 · changed: 현재 자료가 예상과 달라 바꾸지 않음 */
+export type DayRestoreResult = 'ok' | 'already' | 'changed' | 'not_found';
 
 export interface AiTaskState {
   requestId: string;
@@ -99,11 +115,15 @@ export interface CombineContext {
   expressions: Expression[];
   sentences: KeySentence[];
   expressionReviews: ReviewState[];
+  /** 보관된 Day 자료를 만든 요청 식별자 — 그 자료의 학습 항목은 통합 대화문 후보에서 뺀다 (항목은 그대로) */
+  archivedRequestIds?: Set<string>;
 }
 
 export interface ContentStore {
   getTask(key: string): Promise<AiTaskState | null>;
   putTask(key: string, state: AiTaskState | null): Promise<void>;
+  /** 이 접두어로 시작하는 요청 기록들 (읽기만) */
+  listTasks(prefix: string): Promise<Record<string, AiTaskState>>;
   readVideo(videoId: string): Promise<VideoContentContext | null>;
   /** 한 트랜잭션 안에서 지금 상태를 다시 읽어 계획을 만들고 추가만 한다. 이미 저장돼 있으면 null */
   applyContent(videoId: string, plan: (ctx: Omit<ContentContext, 'result' | 'requestId' | 'now' | 'newId' | 'dayNumber'>) => ContentPlan): Promise<ContentPlan | null>;
@@ -134,6 +154,13 @@ export interface ContentStore {
    */
   setDayReviewConfirmed(videoId: string, sentenceId: string, confirmed: boolean): Promise<DayExclusionResult>;
   applyPack(videoId: string, plan: (ctx: Omit<PackContext, 'content' | 'pack' | 'requestId' | 'now' | 'newId' | 'dayNumber'>) => PackPlan): Promise<PackPlan | null>;
+  /**
+   * 기존 Day 자료 보관 + 새 Day 자료 저장 (한 트랜잭션). 현재 자료가 fromDialogueId가 아니면 아무것도 쓰지 않는다.
+   * 새 자료는 추가만 하고(보관될 자료들의 학습 항목은 계산에서 빼 새로 만든다), 기존 대화문에는 보관 표시 3개만 쓴다
+   */
+  applyDayRebuild(videoId: string, fromDialogueId: string, plan: (ctx: Omit<PackContext, 'content' | 'pack' | 'requestId' | 'now' | 'newId' | 'dayNumber'>) => PackPlan, now: string): Promise<DayRebuildApplyResult>;
+  /** 보관 자료를 현재 자료로 되돌리기 (한 트랜잭션): 현재 자료에 보관 표시, 고른 자료의 보관 표시를 뗀다. 아무것도 지우지 않는다 */
+  restoreDayMaterial(videoId: string, archivedId: string, expectedCurrentId: string, now: string): Promise<DayRestoreResult>;
   readDialogueStudy(dialogueId: string): Promise<{ dialogue: Dialogue; progress: DialogueProgress | undefined; sentences: KeySentence[] } | null>;
   /** 이 대화문의 암기 진도만 저장 */
   putDialogueProgress(p: DialogueProgress): Promise<void>;
@@ -145,6 +172,7 @@ export function createContentStore(db: StudyDatabase): ContentStore {
   const readTasks = async () => ((await db.appMeta.get(META_AI_TASKS))?.value as Record<string, AiTaskState> | undefined) ?? {};
   return {
     getTask: async (key) => (await readTasks())[key] ?? null,
+    listTasks: async (prefix) => Object.fromEntries(Object.entries(await readTasks()).filter(([k]) => k.startsWith(prefix))),
     putTask: (key, state) =>
       db.transaction('rw', db.appMeta, async () => {
         const all = { ...(await readTasks()) };
@@ -188,13 +216,14 @@ export function createContentStore(db: StudyDatabase): ContentStore {
       if (li) await db.learningItems.update(id, { selected });
     },
     readCombine: () =>
-      db.transaction('r', [db.videos, db.dayAssignments, db.learningItems, db.expressions, db.keySentences, db.reviewStates], async () => ({
+      db.transaction('r', [db.videos, db.dayAssignments, db.learningItems, db.expressions, db.keySentences, db.reviewStates, db.dialogues], async () => ({
         videos: await db.videos.toArray(),
         days: await db.dayAssignments.toArray(),
         items: await db.learningItems.toArray(),
         expressions: await db.expressions.toArray(),
         sentences: await db.keySentences.toArray(),
         expressionReviews: await db.reviewStates.where('itemType').equals('expression').toArray(),
+        archivedRequestIds: new Set((await db.dialogues.toArray()).filter((d) => d.archivedAt && d.kind === 'original' && d.generatedBy === 'ai').map((d) => (d.id.startsWith('dlg-day-') ? d.id.slice('dlg-day-'.length) : (d.aiRequestId ?? ''))).filter(Boolean)),
       })),
     readReviewInput: () =>
       db.transaction('r', [db.dialogues, db.dialogueProgress, db.reviewStates, db.dayAssignments], async () => ({
@@ -233,7 +262,7 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         const c = subtitleCandidatesOf(videoId, await db.keySentences.where('videoId').equals(videoId).toArray(), currentTranscriptOf(await db.transcripts.where('videoId').equals(videoId).toArray())).find((x) => x.id === sentenceId);
         if (!c) return 'not_found';
         if (!c.numberReview) return 'not_user_sentence';
-        if (hasDayDialogue(await db.dialogues.where('videoId').equals(videoId).toArray(), videoId)) return 'has_material';
+        // Day 자료가 있어도 확인할 수 있다 — 새로 만들 자료의 재료에만 영향
         const all = parseDayExclusions((await db.appMeta.get(DAY_REVIEW_CONFIRMED_META_KEY))?.value);
         const ids = new Set(all[videoId] ?? []);
         if (confirmed) ids.add(sentenceId);
@@ -253,7 +282,7 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         if (!s || s.videoId !== videoId) return 'not_found';
         // Day 자료 재료만: 사용자 문장 또는 영상 원문 후보(AI가 자막에서 찾은 번호 문장). 그 밖의 AI 문장은 거절
         if (s.origin === 'ai_extracted' && !isOriginalCandidate(s)) return 'not_user_sentence';
-        if (hasDayDialogue(await db.dialogues.where('videoId').equals(videoId).toArray(), videoId)) return 'has_material';
+        // Day 자료가 있어도 바꿀 수 있다 — 새로 만들 자료의 재료에만 영향 (기존 자료의 문장·번호는 그대로)
         const all = parseDayExclusions((await db.appMeta.get(DAY_EXCLUSIONS_META_KEY))?.value);
         const ids = new Set(all[videoId] ?? []);
         if (excluded) ids.add(sentenceId);
@@ -279,6 +308,47 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         if (p.items.length) await db.learningItems.bulkAdd(p.items);
         if (p.dialogue) await db.dialogues.add(p.dialogue);
         return p;
+      }),
+    applyDayRebuild: (videoId, fromDialogueId, plan, now) =>
+      db.transaction('rw', [db.videos, db.keySentences, db.expressions, db.learningItems, db.dialogues], async (): Promise<DayRebuildApplyResult> => {
+        const video = await db.videos.get(videoId);
+        if (!video) return { status: 'not_found' };
+        const dialogues = await db.dialogues.where('videoId').equals(videoId).toArray();
+        const current = currentDayDialogue(dialogues, videoId);
+        // 시작할 때의 현재 자료가 그대로일 때만 (그 사이 되돌리기·다른 저장이 있었으면 아무것도 쓰지 않음)
+        if (!current || current.id !== fromDialogueId) return { status: 'changed' };
+        const existingSentences = await db.keySentences.where('videoId').equals(videoId).toArray();
+        const allItems = await db.learningItems.where('videoId').equals(videoId).toArray();
+        // 이 영상의 Day 자료(현재·보관)가 만든 학습 항목은 새 자료 계산에서 뺀다 → 새 자료의 핵심 Chunk·추가 표현은 새 id로 (기존 항목은 그대로)
+        const materialReqIds = dayMaterialRequestIds(dialogues, videoId);
+        const existingItems = allItems.filter((i) => !(i.contentRequestId && materialReqIds.has(i.contentRequestId)));
+        const expressions = await db.expressions.toArray();
+        const p = plan({ video, existingSentences, existingItems, existingDialogues: dialogues.filter((d) => !dayDialoguesOf([d], videoId).length), expressionIdByKey: new Map(expressions.map((e) => [e.normalizedKey, e.id])) });
+        if (!p.dialogue) return { status: 'changed' };
+        if (await db.dialogues.get(p.dialogue.id)) return { status: 'already' };
+        if (p.sentences.length) await db.keySentences.bulkAdd(p.sentences);
+        if (p.expressions.length) await db.expressions.bulkAdd(p.expressions);
+        if (p.items.length) await db.learningItems.bulkAdd(p.items);
+        await db.dialogues.add(p.dialogue);
+        // 기존 대화문에는 보관 표시 3개만 (내용·진도·복습 기록은 그대로)
+        await db.dialogues.update(current.id, { archivedAt: now, archivedBy: 'day_rebuild', replacedById: p.dialogue.id });
+        return { status: 'ok', plan: p };
+      }),
+    restoreDayMaterial: (videoId, archivedId, expectedCurrentId, now) =>
+      db.transaction('rw', [db.dialogues], async (): Promise<DayRestoreResult> => {
+        const dialogues = await db.dialogues.where('videoId').equals(videoId).toArray();
+        const target = dayDialoguesOf(dialogues, videoId).find((d) => d.id === archivedId);
+        if (!target) return 'not_found';
+        if (!target.archivedAt) return 'already';
+        const current = currentDayDialogue(dialogues, videoId);
+        if (!current || current.id !== expectedCurrentId) return 'changed';
+        await db.dialogues.update(current.id, { archivedAt: now, archivedBy: 'day_rebuild', replacedById: target.id });
+        await db.dialogues.where('id').equals(target.id).modify((d) => {
+          delete d.archivedAt;
+          delete d.archivedBy;
+          delete d.replacedById;
+        });
+        return 'ok';
       }),
     readDialogueStudy: async (dialogueId) => {
       const dialogue = await db.dialogues.get(dialogueId);

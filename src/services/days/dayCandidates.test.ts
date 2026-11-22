@@ -161,14 +161,15 @@ describe('Day 자료 재료: 영상 원문 후보 + 사용자 문장', () => {
     expect(pc.getSnapshot().rows.find((r) => r.video.id === 'd2')?.failure?.error.code).toBe('day_sentences');
   });
 
-  it('이미 Day 자료가 있으면(예전 방식으로 만든 자료 포함) 원문 후보가 있어도 다시 만들거나 바꾸지 않음', async () => {
+  it('이미 Day 자료가 있으면(예전 방식으로 만든 자료 포함) 원문 후보가 있어도 다시 만들거나 바꾸지 않음 (빼기는 새로 만들 자료의 재료에만 영향)', async () => {
     const { db } = createTestRepos();
     await seed(db, [ks('u1', 1, 'No big deal at all.', 'manual')]);
     const old = { id: 'dlg-day-oldreq', createdAt: T, updatedAt: T, kind: 'original' as const, videoId: 'd2', sourceVideoIds: [], orderInVideo: 1, title: '예전 Day 2', situation: '', lines: [], expressionIds: [], generatedBy: 'ai' as const, isFavorite: true };
     await db.dialogues.add(old);
     const { pc, gemini } = setup(db);
     expect(await pc.makeDay('d2')).toBe(false);
-    expect(await pc.setDayExcluded('d2', 'c1', true)).toBe('has_material');
+    // 자료가 있어도 빼기는 된다 — 다음에 '보관하고 새로 만들기'를 할 때의 재료만 바뀌고 기존 자료는 그대로
+    expect(await pc.setDayExcluded('d2', 'c1', true)).toBe('ok');
     await pc.start();
     expect(gemini.createCalls).toEqual([]);
     expect(await db.dialogues.get('dlg-day-oldreq')).toEqual(old);

@@ -405,8 +405,28 @@ export const coreItemId = (requestId: string, expressionId: string) => `li-core-
 export const dayDialogueId = (requestId: string) => `dlg-day-${requestId}`;
 
 /** 이 영상의 AI Day 통합 대화문이 이미 있는지 */
+/** 이 영상의 Day 대화문 (현재 자료 + 보관 자료) */
+export const dayDialoguesOf = (dialogues: Dialogue[], videoId: string): Dialogue[] => dialogues.filter((d) => d.videoId === videoId && d.kind === 'original' && d.generatedBy === 'ai');
+
+/** 보관된 Day 자료인지 ('기존 자료 보관하고 새로 만들기'로 보관됨) */
+export const isArchivedDialogue = (d: Pick<Dialogue, 'archivedAt'>) => !!d.archivedAt;
+
+/** 현재 Day 자료 = 보관 표시가 없는 Day 대화문 (지금까지의 데이터는 모두 현재 자료) */
+export function currentDayDialogue(dialogues: Dialogue[], videoId: string): Dialogue | undefined {
+  return dayDialoguesOf(dialogues, videoId).find((d) => !isArchivedDialogue(d));
+}
+
+/** 현재 Day 자료가 있는지 (보관 자료는 세지 않는다) */
 export function hasDayDialogue(dialogues: Dialogue[], videoId: string): boolean {
-  return dialogues.some((d) => d.videoId === videoId && d.kind === 'original' && d.generatedBy === 'ai');
+  return !!currentDayDialogue(dialogues, videoId);
+}
+
+/** Day 대화문을 만든 요청 식별자 (dlg-day-<요청 id>, 없으면 aiRequestId) */
+export const dayDialogueRequestId = (d: Pick<Dialogue, 'id' | 'aiRequestId'>): string | null => (d.id.startsWith('dlg-day-') ? d.id.slice('dlg-day-'.length) : (d.aiRequestId ?? null));
+
+/** 이 영상의 Day 자료(현재·보관)를 만든 요청 식별자들 — 그 자료들의 학습 항목을 가려내는 데 쓴다 */
+export function dayMaterialRequestIds(dialogues: Dialogue[], videoId: string): Set<string> {
+  return new Set(dayDialoguesOf(dialogues, videoId).map(dayDialogueRequestId).filter((x): x is string => !!x));
 }
 
 /** 영어 문장을 Chunk 부분(key)과 나머지(connector)로 나눈다 */

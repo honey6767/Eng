@@ -9,6 +9,7 @@ import type { KeySentence } from '@/types/models';
 import { daySentenceLabel, daySentenceProblem, DAY_SENTENCE_MAX, excludedDaySentences, includedDaySentences, isOriginalCandidate, isSubtitleNumbered } from '@/services/days/daySeries';
 import { normalizeExpressionKey } from '@/utils/text';
 import { useToast } from '@/hooks/useToast';
+import { useConfirm } from '@/hooks/useConfirm';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -303,6 +304,7 @@ export function DayMaterialCard({
   hasMaterial,
   excludedIds = new Set(),
   savedCount = null,
+  rebuildInfo,
 }: {
   videoId: string;
   dayNumber: number;
@@ -311,6 +313,8 @@ export function DayMaterialCard({
   excludedIds?: ReadonlySet<string>;
   /** 이미 저장된 Day 자료의 문장 수 (자료가 있을 때만) — 새 Day 자료 재료 수와 따로 보여 준다 */
   savedCount?: number | null;
+  /** 현재 Day 자료 정보 (자료가 있을 때만) — '기존 자료 보관하고 새로 만들기' 확인 창용 */
+  rebuildInfo?: { dialogueTitle: string; savedTexts: string[]; savedCount: number; progressLabel: string };
 }) {
   const snap = usePrep();
   const usage = useAiUsage(snap.status.kind);
@@ -349,10 +353,13 @@ export function DayMaterialCard({
         )}
       </div>
       {done ? (
-        <p className="mt-1 text-sm text-muted">
-          이 Day의 학습 자료가 있어요{savedCount !== null ? ` (저장된 자료의 문장 ${savedCount}개)` : ''}. 이미 만든 자료는 다시 만들거나 덮어쓰지 않아요.
-          {mine.length !== savedCount && <span className="mt-0.5 block text-xs text-subtle">새 Day 자료 재료 {mine.length}개는 지금의 번호 문장·직접 넣은 문장 기준이에요. 기존 자료에는 반영되지 않아요.</span>}
-        </p>
+        <>
+          <p className="mt-1 text-sm text-muted">
+            이 Day의 학습 자료가 있어요{savedCount !== null ? ` (저장된 자료의 문장 ${savedCount}개)` : ''}. 이미 만든 자료는 덮어쓰지 않아요.
+            {mine.length !== savedCount && <span className="mt-0.5 block text-xs text-subtle">새 Day 자료 재료 {mine.length}개는 지금의 번호 문장·직접 넣은 문장 기준이에요. 기존 자료에는 반영되지 않아요.</span>}
+          </p>
+          {rebuildInfo && <DayRebuildControls videoId={videoId} mine={mine} problem={problem} info={rebuildInfo} remain={remain} />}
+        </>
       ) : (
         <>
           <p className="mt-1 text-sm text-muted">
@@ -407,6 +414,85 @@ export function DayMaterialCard({
 }
 
 /**
+ * '기존 자료 보관하고 새로 만들기' — 현재 Day 자료를 지우지 않고 보관한 뒤 지금 재료(번호 문장 + 직접 넣은 문장)로 새 자료를 만든다.
+ * 확인 창: 보관될 자료(제목·문장 수·암기 진도), 새 재료, 같은 문장 경고, AI 요청 1회. 새 자료 저장이 끝나야 보관된다.
+ * 대기·진행 중에는 누를 수 없고, 실패하면 같은 작업으로 다시 시도한다
+ */
+function DayRebuildControls({ videoId, mine, problem, info, remain }: { videoId: string; mine: KeySentence[]; problem: string | null; info: { dialogueTitle: string; savedTexts: string[]; savedCount: number; progressLabel: string }; remain: number | null }) {
+  const snap = usePrep();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const [busy, setBusy] = useState(false);
+  const row = snap.rows.find((r) => r.video.id === videoId);
+  const running = snap.status.kind === 'running' && snap.status.videoId === videoId;
+  const queued = !!row?.rebuild && row.status === 'queued';
+  const failure = row?.rebuild && row.status === 'failed' ? row.failure : null;
+  const saved = new Set(info.savedTexts.map(normalizeExpressionKey));
+  const same = mine.filter((x) => saved.has(normalizeExpressionKey(x.english)));
+  const allSame = mine.length > 0 && same.length === mine.length && mine.length === saved.size;
+  return (
+    <div className="mt-2" data-testid="day-rebuild">
+      {(running || queued) && (
+        <p className="text-sm text-info" data-testid="day-rebuild-progress">
+          새 자료를 만드는 중이에요. 새 자료가 저장될 때까지 기존 자료가 그대로 현재 자료예요.
+        </p>
+      )}
+      {failure && (
+        <p className="text-sm text-danger" data-testid="day-rebuild-error">
+          새 자료를 만들지 못했어요 (기존 자료는 그대로){failure.error.httpStatus ? ` · HTTP ${failure.error.httpStatus}` : ''} · {failure.error.code} — <span className="text-muted">{failure.error.message}</span>
+        </p>
+      )}
+      {!running && !queued && (
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !!problem || mine.length === 0}
+            data-testid="day-rebuild-start"
+            onClick={async () => {
+              const ok = await confirm({
+                title: '기존 자료를 보관하고 새로 만들까요?',
+                message: [
+                  '지금 자료를 지우지 않고 ‘이전 Day 자료’로 보관한 뒤, 새 재료로 새 Day 자료를 만들어요.',
+                  '',
+                  `보관될 자료: “${info.dialogueTitle}” · 문장 ${info.savedCount}개 · ${info.progressLabel}`,
+                  '· 대화문, 암기 진도, 복습 기록, 직접 넣은 문장은 그대로 보관돼요. 오늘 복습에서만 빠지고, 되돌리면 이어서 써요.',
+                  '',
+                  `새 자료 재료: 영상 번호 문장 ${mine.filter(isOriginalCandidate).length}개 + 직접 넣은 문장 ${mine.filter((x) => !isOriginalCandidate(x)).length}개`,
+                  `AI 요청 1회${remain !== null ? ` (오늘 남은 요청 ${remain}회)` : ''}. 새 자료 저장이 끝나야 보관돼요 — 실패하면 기존 자료가 그대로 현재 자료예요.`,
+                  ...(allSame
+                    ? ['', '⚠ 새 재료가 기존 자료와 같은 문장으로만 이루어져 있어요. 그래도 새로 만들 수 있어요.']
+                    : same.length
+                      ? ['', `⚠ 기존 자료와 같은 문장 ${same.length}개가 들어 있어요: ${same.map((x) => `“${x.english}”`).join(', ')}`]
+                      : []),
+                ].join('\n'),
+                confirmLabel: '보관하고 새로 만들기',
+              });
+              if (!ok) return;
+              setBusy(true);
+              try {
+                const r = await prepController.rebuildDay(videoId);
+                if (r.status !== 'ok') toast(r.status === 'busy' ? 'Day 자료 요청이 대기·진행 중이에요.' : '현재 Day 자료가 없어요.', 'error');
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {failure ? '새 자료 다시 만들기 (같은 작업)' : '기존 자료 보관하고 새로 만들기'}
+          </Button>
+          <span className="text-xs text-subtle">기존 자료는 지우지 않고 보관해요 · AI 요청 1회</span>
+        </div>
+      )}
+      {(same.length > 0 || allSame) && !running && !queued && (
+        <p className="mt-1 text-xs text-warn" data-testid="day-rebuild-same">
+          {allSame ? '새 재료가 기존 자료와 같은 문장으로만 이루어져 있어요.' : `새 재료에 기존 자료와 같은 문장 ${same.length}개가 들어 있어요.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * Day 자료에서 빼기·다시 넣기 버튼 (핵심 문장 카드용). appMeta 'dayExclusions'만 바꾼다.
  * Day 자료가 이미 있으면 보여 주지 않고, 요청 대기·진행 중에는 누를 수 없다.
  */
@@ -415,7 +501,8 @@ export function DayExclusionToggle({ videoId, sentenceId, excluded, hasMaterial 
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const row = snap.rows.find((r) => r.video.id === videoId);
-  if (hasMaterial || row?.status === 'ready') return null;
+  // Day 자료가 있어도 보여 준다 — 새로 만들 자료의 재료에만 영향 (기존 자료는 그대로)
+  void hasMaterial;
   const running = snap.status.kind === 'running' && snap.status.videoId === videoId;
   const locked = running || row?.status === 'queued';
   return (
@@ -449,7 +536,8 @@ export function DayReviewConfirmToggle({ videoId, sentenceId, confirmed, hasMate
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const row = snap.rows.find((r) => r.video.id === videoId);
-  if (hasMaterial || row?.status === 'ready') return null;
+  // Day 자료가 있어도 보여 준다 — 새로 만들 자료의 재료에만 영향
+  void hasMaterial;
   const running = snap.status.kind === 'running' && snap.status.videoId === videoId;
   const locked = running || row?.status === 'queued';
   return (

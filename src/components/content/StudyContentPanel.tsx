@@ -89,7 +89,10 @@ export function StudyContentPanel({
         });
     return { p, core, occ, variants, nuance: core?.chunk?.nuance ?? '' };
   });
-  const dayDialogue = dialogues.find((d) => d.videoId === video.id && d.kind === 'original' && d.generatedBy === 'ai');
+  // 현재 Day 자료의 대화문 (보관된 자료는 따로 보여 준다)
+  const dayDialogue = dialogues.find((d) => d.videoId === video.id && d.kind === 'original' && d.generatedBy === 'ai' && !d.archivedAt);
+  // 보관된 Day 자료가 있으면 이 자료가 '현재 자료'임을 표시해 한눈에 구분되게
+  const hasArchived = dialogues.some((d) => d.videoId === video.id && d.kind === 'original' && d.generatedBy === 'ai' && !!d.archivedAt);
   if (shown.length === 0 && !hasCore) return null;
   const selectedS = shown.filter((s) => s.selected).length;
   const selectedC = [...cores, ...listChunks, ...[...variantsByCore.values()].flat()].filter((c) => c.selected).length;
@@ -192,7 +195,14 @@ export function StudyContentPanel({
       {dayDialogue ? (
         <Card className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid="day-dialogue-link">
           <div className="min-w-0">
-            <p className="font-bold">{label} 통합 대화문</p>
+            <p className="flex flex-wrap items-center gap-2 font-bold">
+              {hasArchived && (
+                <span data-testid="current-material-badge">
+                  <Badge tone="ok">현재 자료</Badge>
+                </span>
+              )}
+              {label} 통합 대화문
+            </p>
             <p className="truncate text-sm text-muted">{dayDialogue.title} · {dayDialogue.lines.length}줄</p>
           </div>
           <div className="flex gap-2">
@@ -208,7 +218,14 @@ export function StudyContentPanel({
 
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-bold">원문 핵심 문장 {shown.length}개</h3>
+          <h3 className="flex flex-wrap items-center gap-2 font-bold">
+            {hasArchived && dayDialogue && (
+              <span data-testid="current-material-sentences-badge">
+                <Badge tone="ok">현재 자료</Badge>
+              </span>
+            )}
+            원문 핵심 문장 {shown.length}개
+          </h3>
           <label className="flex items-center gap-1.5 text-sm text-muted">
             <input type="checkbox" checked={onlySelected} onChange={(e) => setOnlySelected(e.target.checked)} data-testid="only-selected" />
             고른 것만 보기

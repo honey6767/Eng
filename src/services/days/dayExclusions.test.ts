@@ -122,10 +122,16 @@ describe('Day 자료에서 뺀 문장', () => {
     const after = await snapshotOf(db);
     expect(after.sentences).toEqual(before.sentences);
     expect(after.reviews).toEqual(before.reviews);
-    // 자료 생성 뒤에는 바꿀 수 없음 (기록 그대로)
-    expect(await pc.setDayExcluded('x', 'xl', false)).toBe('has_material');
-    expect(await createContentStore(db).setDayExcluded('x', 'xl', false)).toBe('has_material');
+    // 자료 생성 뒤에도 빼기·다시 넣기는 되지만, 새로 만들 자료의 재료에만 영향 — 저장된 자료·문장·복습 기록은 그대로
+    const dlgBefore = await db.dialogues.where('videoId').equals('x').toArray();
+    expect(await pc.setDayExcluded('x', 'xl', false)).toBe('ok');
+    expect((await db.appMeta.get(DAY_EXCLUSIONS_META_KEY))?.value).toEqual({});
+    expect(await createContentStore(db).setDayExcluded('x', 'xl', true)).toBe('ok');
     expect((await db.appMeta.get(DAY_EXCLUSIONS_META_KEY))?.value).toEqual({ x: ['xl'] });
+    expect(await db.dialogues.where('videoId').equals('x').toArray()).toEqual(dlgBefore);
+    const after2 = await snapshotOf(db);
+    expect(after2.sentences).toEqual(before.sentences);
+    expect(after2.reviews).toEqual(before.reviews);
   });
 
   it('다시 넣으면 문제 안내가 돌아오고 요청하지 않음', async () => {

@@ -207,3 +207,33 @@ export function materializeSubtitleCandidates(used: KeySentence[], existing: Key
     // 확인 필요 표시는 화면 계산용이라 저장하지 않는다
     .map(({ numberReview: _review, numberReviewConfirmed: _confirmed, ...s }) => ({ ...s, createdAt: now, updatedAt: now, order: ++order }));
 }
+
+/**
+ * 같은 문장은 한 레코드로 (복습 기록 공유): 저장할 때 자료에 쓰인 자막 번호 문장(아직 저장 전)과 같은 문장
+ * (대소문자·공백·끝 구두점 무시)이 이 영상에 이미 저장돼 있으면 새로 만들지 않고 그 문장에 연결한다.
+ * map: 요청 번호 → 문장 id. 반환: 바꾼 map (저장된 문장은 그대로)
+ */
+export function reuseExistingSentences(map: Map<number, string>, current: KeySentence[], existing: KeySentence[]): Map<number, string> {
+  const stored = new Set(existing.map((s) => s.id));
+  const byId = new Map(current.map((s) => [s.id, s]));
+  const byKey = new Map<string, string>();
+  for (const s of existing) {
+    const k = normalizeExpressionKey(s.english);
+    if (k && !byKey.has(k)) byKey.set(k, s.id);
+  }
+  const taken = new Set([...map.values()].filter((id) => stored.has(id)));
+  const out = new Map<number, string>();
+  for (const [n, id] of map) {
+    if (stored.has(id)) {
+      out.set(n, id);
+      continue;
+    }
+    const s = byId.get(id);
+    const reuse = s ? byKey.get(normalizeExpressionKey(s.english)) : undefined;
+    if (reuse && !taken.has(reuse)) {
+      taken.add(reuse);
+      out.set(n, reuse);
+    } else out.set(n, id);
+  }
+  return out;
+}

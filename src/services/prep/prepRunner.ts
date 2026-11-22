@@ -8,7 +8,7 @@ import { makeJob, POLL_MS, RETRY_MS, stepJob } from '@/services/extraction/runne
 import { hasContent, seriesOf, transcriptText } from '@/services/content/contentService';
 import { parseDayNumber } from '@/db/upgradeV2toV3';
 import { createId } from '@/utils/id';
-import { daySentenceProblem, daySeriesOf, excludedSetOf, includedDaySentences, materializeSubtitleCandidates, withSubtitleCandidates } from '@/services/days/daySeries';
+import { daySentenceProblem, daySeriesOf, excludedSetOf, includedDaySentences, materializeSubtitleCandidates, reuseExistingSentences, withSubtitleCandidates } from '@/services/days/daySeries';
 import { currentTranscriptOf } from '@/services/days/numberedSentences';
 import { nextPacificMidnight } from '@/utils/pacific';
 import { aiSentencesOf, buildDayPackRequest, buildDayUserRequest, buildPackRequest, daySentenceMap, hasDayDialogue, planPack, validateDayPack, validatePack } from './packService';
@@ -43,6 +43,25 @@ export interface PrepRow {
   series: 'day' | 'general';
   /** Day 영상: 사용자가 입력·선택한 핵심 문장 수 */
   daySentences?: number;
+  /** Day 영상: 현재 Day 자료가 있음 */
+  hasMaterial?: boolean;
+  /** Day 영상: '기존 자료 보관하고 새로 만들기' 작업이 있음 (대기·진행·실패) */
+  rebuild?: boolean;
+}
+
+/** 이 영상의 Day 자료 요청 기록 키인지 (처음 만들기 'dayuser:<영상>' · 다시 만들기 'dayuser:<영상>#job:<작업>') */
+export const isDayUserTaskKey = (key: string, videoId: string) => key === `dayuser:${videoId}` || key.startsWith(`dayuser:${videoId}#`);
+export const dayRebuildTaskKey = (videoId: string, jobId: string) => `dayuser:${videoId}#job:${jobId}`;
+
+/** 다시 만들기 요청의 variant: 이 영상의 Day 자료 요청들이 쓴 값보다 1 크게 (요청마다 내용이 달라 서버가 예전 결과를 돌려주지 않음, 최대 99) */
+export function nextDayVariant(tasks: Record<string, { body?: unknown }>, videoId: string): number {
+  let max = 1;
+  for (const [k, t] of Object.entries(tasks)) {
+    if (!isDayUserTaskKey(k, videoId)) continue;
+    const v = (t.body as { variant?: unknown } | undefined)?.variant;
+    if (typeof v === 'number' && v > max) max = v;
+  }
+  return Math.min(99, Math.max(2, max + 1));
 }
 
 /** 자동 준비 집계 — 일반 영상만 */
@@ -90,10 +109,13 @@ export function computeRows(ov: PrepOverview, st: PrepState): PrepRow[] {
       const failure = saved && saved.stage === 'dayuser' ? saved : null;
       const retrying = st.retry.includes(v.id) && manual.has(v.id);
       const requested = (st.queue.includes(v.id) && manual.has(v.id)) || retrying;
-      const status: PrepRowStatus = done ? 'ready' : failure && !retrying ? failure.status : requested ? 'queued' : 'not_queued';
+      // 다시 만들기 작업: 현재 자료는 그대로 두고 대기·진행·실패를 보여 준다
+      const rebuilding = done && !!st.rebuild?.[v.id];
+      const status: PrepRowStatus = rebuilding ? (failure && !retrying ? failure.status : requested ? 'queued' : 'ready') : done ? 'ready' : failure && !retrying ? failure.status : requested ? 'queued' : 'not_queued';
       // 문장 수 = Day 자료에 실제로 쓰는 문장 (뺀 문장 제외) — 자막 번호 문장(아직 저장 전) 포함
       const material = withSubtitleCandidates(v.id, sentences, currentTranscriptOf(ov.transcripts.filter((t) => t.videoId === v.id)), excludedSetOf(ov.dayReviewConfirmed ?? {}, v.id));
-      rows.push({ video: v, dayNumber: series.dayNumber, stage: done ? 'done' : 'dayuser', status, failure: done ? null : failure, inflight: false, series: 'day', daySentences: includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length });
+      const rebuildActive = rebuilding && (requested || !!failure);
+      rows.push({ video: v, dayNumber: series.dayNumber, stage: done && !rebuildActive ? 'done' : 'dayuser', status, failure: done && !rebuilding ? null : failure, inflight: false, series: 'day', daySentences: includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length, hasMaterial: done, rebuild: rebuilding });
       continue;
     }
     const items = ov.items.filter((i) => i.videoId === v.id);
@@ -274,7 +296,9 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   const ctx = await deps.store.readVideo(video.id);
   if (!ctx) return { kind: 'fail', stage: 'dayuser', code: 'not_found', message: '영상을 찾지 못했어요.', httpStatus: null };
   if (!daySeriesOf(video, ctx.day).isDay) return { kind: 'fail', stage: 'dayuser', code: 'not_day', message: 'Day 1~100 영상이 아니에요.', httpStatus: null };
-  const key = `dayuser:${video.id}`;
+  // 다시 만들기 작업이면 작업마다 다른 요청 기록 키 (같은 작업의 재시도만 같은 키 → 이전 작업 결과를 다시 쓰지 않음)
+  const job = (await deps.store.getPrep()).rebuild?.[video.id] ?? null;
+  const key = job ? dayRebuildTaskKey(video.id, job.jobId) : `dayuser:${video.id}`;
   const prev = await deps.store.getTask(key);
   const resuming = !!prev && (prev.status === 'sent' || (prev.status === 'succeeded' && !!prev.resultText));
   // Day 자료에서 뺀 문장은 개수·길이 검사와 요청에서 모두 빠진다
@@ -289,7 +313,8 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   }
   // 앞 결과가 규칙(고른 문장 모두 원문 그대로)에 맞지 않아 다시 누른 경우: 같은 문장으로 새로 생성 (서버 보관 결과를 다시 받지 않게)
   const prevBody = prev?.body && prev.body.task === 'daypack' ? prev.body : null;
-  const variant = prev?.status === 'failed' && prev.error?.code === 'invalid_result' ? (prevBody?.variant ?? 1) + 1 : 1;
+  // 다시 만들기: 보낼 때마다 이 영상에서 쓰지 않은 variant (서버가 같은 내용의 예전 결과를 돌려주지 않게)
+  const variant = job ? nextDayVariant(await deps.store.listTasks(`dayuser:${video.id}`), video.id) : prev?.status === 'failed' && prev.error?.code === 'invalid_result' ? (prevBody?.variant ?? 1) + 1 : 1;
   const out = await runAiTask(key, () => buildDayUserRequest(video, ctx.day, material, excluded, variant), deps, (p) => onNote({ stage: 'dayuser', note: p.phase === 'processing' ? p.note : p.phase === 'sending' ? '요청 보내는 중' : undefined }), signal, { retryFailed: retry, origin: 'user' });
   if (!out.ok) {
     if (PAUSE_CODES.has(out.code)) return pauseFor(out.code, out.message, out.httpStatus, now());
@@ -308,26 +333,51 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   // 저장 직전의 뺀 문장 기준으로 다시 맞춰 본다 (보낸 뒤 빼기·다시 넣기를 했다면 저장하지 않음)
   const excludedNow = await deps.store.getDayExcluded(video.id);
   const confirmedNow = await deps.store.getDayReviewConfirmed(video.id);
-  const applied = await deps.store.applyPack(video.id, (c) => {
+  const iso = now().toISOString();
+  const planDay = (c: Parameters<Parameters<typeof deps.store.applyPack>[1]>[0]) => {
     // 저장 직전의 문장 기준 (자막 번호 문장은 같은 자막이면 같은 id)
     const current = withSubtitleCandidates(video.id, c.existingSentences, ctx.transcript, confirmedNow);
-    const map = daySentenceMap(sent, current, excludedNow);
-    if (!map) {
+    const found = daySentenceMap(sent, current, excludedNow);
+    if (!found) {
       changed = true;
       return { sentences: [], expressions: [], items: [], dialogue: null, summary: { sentences: 0, chunks: 0, core: 0, lines: 0, sourcedLines: 0 } };
     }
-    const iso = now().toISOString();
+    // 같은 문장이 이미 저장돼 있으면 그 문장에 연결 (중복 문장·복습 기록을 만들지 않음)
+    const map = reuseExistingSentences(found, current, c.existingSentences);
     const usedIds = new Set(map.values());
     // 자료에 쓰인 자막 번호 문장을 핵심 문장으로 추가 (추가만 — 기존 문장·학습 기록은 그대로)
     const added = materializeSubtitleCandidates(current.filter((s) => usedIds.has(s.id)), c.existingSentences, iso);
     const plan = planPack({ ...c, existingSentences: [...c.existingSentences, ...added], dayNumber, content: null, pack: v.pack, requestId: out.requestId, now: iso, newId: deps.newId ?? createId, sentenceIdByNumber: map });
     return added.length ? { ...plan, sentences: [...added, ...plan.sentences] } : plan;
-  });
+  };
+  if (job) {
+    // 기존 자료 보관 + 새 자료 저장 (한 트랜잭션, 시작할 때의 현재 자료가 그대로일 때만)
+    const r = await deps.store.applyDayRebuild(video.id, job.fromDialogueId, planDay, iso);
+    if (changed) return failTask('sentences_changed', '요청을 보낸 뒤 핵심 문장이 바뀌어 결과를 저장하지 않았어요. 기존 자료는 그대로예요. 문장을 확인하고 다시 만들어 주세요.');
+    if (r.status === 'changed' || r.status === 'not_found') {
+      await clearRebuildJob(deps, video.id, job.jobId);
+      return failTask('rebuild_changed', '다시 만들기를 시작한 뒤 현재 자료가 바뀌어(되돌리기 등) 저장하지 않았어요. 기존 자료는 그대로예요.');
+    }
+    await clearRebuildJob(deps, video.id, job.jobId);
+    await markApplied(deps.store, key);
+    return { kind: 'ok' };
+  }
+  const applied = await deps.store.applyPack(video.id, planDay);
   if (changed) return failTask('sentences_changed', '요청을 보낸 뒤 핵심 문장이 바뀌어 결과를 저장하지 않았어요. 문장을 확인하고 다시 만들어 주세요.');
   // applied === null: 그 사이 Day 자료가 이미 생겼음 → 기존 자료를 그대로 두고 끝
   void applied;
   await markApplied(deps.store, key);
   return { kind: 'ok' };
+}
+
+/** 다시 만들기 작업 기록을 지운다 (그 작업일 때만 — 더 새 작업은 그대로) */
+async function clearRebuildJob(deps: PrepDeps, videoId: string, jobId: string) {
+  await deps.store.updatePrep((s) => {
+    if (s.rebuild?.[videoId]?.jobId !== jobId) return s;
+    const rebuild = { ...s.rebuild };
+    delete rebuild[videoId];
+    return { ...s, rebuild };
+  });
 }
 
 /** 영상 1개: 빠진 단계만 차례로 */

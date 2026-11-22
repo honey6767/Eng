@@ -6,7 +6,7 @@ import { DayCandidatesCard, DayMaterialCard, DayNumberedHeldCard, VideoPrepStatu
 import { daySeriesOf, includedDaySentences, userSentencesOf, withSubtitleCandidates } from '@/services/days/daySeries';
 import { currentTranscriptOf, extractNumberedSentences } from '@/services/days/numberedSentences';
 import { normalizeExpressionKey } from '@/utils/text';
-import { dayUserRecordOf, dayViewOf } from '@/services/days/dayView';
+import { dayUserRecordsOf, dayViewOf, type DayMaterialView } from '@/services/days/dayView';
 import { useLiveData } from '@/hooks/useLiveData';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -23,11 +23,12 @@ import { Button, LinkButton } from '@/components/ui/Button';
 import { DialogueView } from '@/components/dialogue/DialogueView';
 import { UsefulPanel, useUseful } from '@/components/dialogue/UsefulPanel';
 import { useToast } from '@/hooks/useToast';
+import { useConfirm } from '@/hooks/useConfirm';
 import { useYouTubeStatus } from '@/hooks/useYouTubeStatus';
 import { startVideo } from '@/services/studyQueue';
 import { formatDateKo, formatDuration } from '@/utils/date';
 import { TRANSCRIPT_STATUS } from '@/utils/labels';
-import type { Dialogue, DialogueComposition, Expression, KeySentence, LearningItem, Playlist } from '@/types/models';
+import type { Dialogue, DialogueComposition, DialogueProgress, Expression, KeySentence, LearningItem, Playlist } from '@/types/models';
 import { NotFoundPage } from './NotFoundPage';
 import { prepController } from '@/services/prep';
 
@@ -60,20 +61,23 @@ export function VideoDetailPage() {
       repos.expressions.list(),
       extractionStore.listLearningItems(id),
       contentStore.readVideo(id),
-      // Day 자료 요청 기록 (읽기만) — 그때 보낸 문장 번호로 자료를 보여 준다
-      contentStore.getTask(`dayuser:${id}`),
+      // Day 자료 요청 기록들 (읽기만) — 자료마다 그때 보낸 문장 번호로 보여 준다 (처음 만들기 + 다시 만들기)
+      contentStore.listTasks(`dayuser:${id}`),
       // Day 자료에서 뺀 문장 (appMeta 'dayExclusions', 읽기만)
       contentStore.getDayExcluded(id),
       // 확인 필요 자막 번호 문장 중 사용자가 확인하고 넣은 문장 (appMeta 'dayReviewConfirmed', 읽기만)
       contentStore.getDayReviewConfirmed(id),
     ]);
-    return { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day: contentCtx?.day, dayRecord: dayUserRecordOf(dayTask), dayExcluded, dayConfirmed };
+    // Day 대화문(현재·보관)의 암기 진도 (읽기만 — 확인 창·보관 자료 표시용)
+    const dayDialogues = dialogues.filter((d) => d.kind === 'original' && d.generatedBy === 'ai');
+    const dayProgress = new Map((await Promise.all(dayDialogues.map((d) => repos.dialogueProgress.get(d.id)))).filter((p): p is DialogueProgress => !!p).map((p) => [p.dialogueId, p]));
+    return { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day: contentCtx?.day, dayRecords: dayUserRecordsOf(dayTask, id), dayExcluded, dayConfirmed, dayProgress };
   }, [id]);
 
   if (data === undefined) return <Loading />;
   if (data === null) return <NotFoundPage message="영상을 찾을 수 없어요." />;
 
-  const { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day, dayRecord, dayExcluded, dayConfirmed } = data;
+  const { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day, dayRecords, dayExcluded, dayConfirmed, dayProgress } = data;
   // AI가 뽑은 핵심 표현 (B1-d로 자동 적용된 것) — 기존 표현 노트와 따로 보여 준다
   const aiItems = learningItems.filter((li) => li.origin === 'ai_extracted' && (li.kind === 'key' || li.kind === 'chunk'));
   // 직접 고른 핵심 문장(5개 선정 화면)과 AI 원문 문장은 따로 보여 준다
@@ -83,7 +87,17 @@ export function VideoDetailPage() {
   const isDay = !video.isSample && series.isDay;
   // Day 재료 계산용 문장: 저장된 문장 + 자막의 번호 문장(아직 저장 전 — 화면에만, DB에 쓰지 않음)
   const material = isDay ? withSubtitleCandidates(video.id, sentences, currentTranscriptOf(transcript ? [transcript] : []), dayConfirmed) : sentences;
-  const dayView = isDay ? dayViewOf(material, learningItems, dialogues, dayRecord, dayExcluded) : null;
+  const dayView = isDay ? dayViewOf(material, learningItems, dialogues, dayRecords, dayExcluded) : null;
+  // 기존 자료 보관하고 새로 만들기 확인 창용: 현재 자료의 제목·문장·암기 진도
+  const rebuildInfo =
+    dayView?.current
+      ? {
+          dialogueTitle: dayView.current.dialogue.title,
+          savedTexts: material.filter((s) => dayView.current!.numbering.has(s.id) || dayView.current!.refs.includes(s.id)).map((s) => s.english),
+          savedCount: dayView.current.savedSentenceCount,
+          progressLabel: progressLabelOf(dayProgress.get(dayView.current.dialogue.id)),
+        }
+      : undefined;
   // 자막 번호 목록이 모호해 자동으로 넣지 않은 경우의 안내 (읽기만)
   const numberedHeld = isDay ? extractNumberedSentences(currentTranscriptOf(transcript ? [transcript] : [])) : null;
   const seekTo = (sec: number) => {
@@ -220,7 +234,7 @@ export function VideoDetailPage() {
       )}
       {tab === 'sentences' && isDay && dayView && (
         <div className="mb-4 space-y-4" data-testid="day-video">
-          <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={material} hasMaterial={dayView.hasMaterial} excludedIds={dayExcluded} savedCount={dayView.savedSentenceCount} />
+          <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={material} hasMaterial={dayView.hasMaterial} excludedIds={dayExcluded} savedCount={dayView.savedSentenceCount} rebuildInfo={rebuildInfo} />
           {dayView.mode === 'old_ai' ? (
             // 예전 방식으로 이미 만든 Day 자료 — 그대로 보여 준다 (다시 만들거나 바꾸지 않음)
             <StudyContentPanel video={video} day={day} sentences={sentences} items={learningItems} expressions={expressions} dialogues={dialogues} onSeek={video.youtubeVideoId ? seekTo : undefined} />
@@ -242,6 +256,9 @@ export function VideoDetailPage() {
           <section data-testid="day-sentences">
             <KeySentenceManager video={video} transcript={transcript} sentences={manualSentences} dialogues={dialogues} expressions={expressions} onSeek={seekTo} day linkedIds={dayView.linkedIds} excludedIds={dayExcluded} hasMaterial={dayView.hasMaterial} dayIncludedCount={includedDaySentences(material, dayExcluded).length} daySavedCount={dayView.savedSentenceCount} />
           </section>
+          {dayView.archived.length > 0 && (
+            <DayArchivedMaterials videoId={video.id} archived={dayView.archived} sentences={material} progress={dayProgress} current={dayView.current ? { title: dayView.current.dialogue.title, count: dayView.current.savedSentenceCount } : null} />
+          )}
           {dayView.mode !== 'old_ai' && dayView.aiSentences.length > 0 && (
             <details className="rounded-2xl border border-line p-3" data-testid="old-ai-sentences">
               <summary className="cursor-pointer text-sm font-semibold text-muted">예전 AI 추출 문장 (참고) {dayView.aiSentences.length}개</summary>
@@ -291,7 +308,7 @@ export function VideoDetailPage() {
         <div className="space-y-4">
           {!video.isSample && !isDay && !dialogues.some((d) => d.generatedBy === 'ai' && d.kind === 'original') && <VideoPrepStatus videoId={video.id} />}
           {isDay && dayView && !dayView.hasMaterial && <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={material} hasMaterial={false} excludedIds={dayExcluded} />}
-          <DialogueList dialogues={dialogues} composition={composition} sentences={sentences} numbering={dayView?.mode === 'user' ? dayView.numbering : undefined} />
+          <DialogueList dialogues={dialogues} composition={composition} sentences={sentences} numbering={dayView?.mode === 'user' ? dayView.numbering : undefined} archivedNumbering={new Map((dayView?.archived ?? []).map((a) => [a.dialogue.id, a.numbering]))} />
         </div>
       )}
       {tab === 'transcript' && (
@@ -349,12 +366,15 @@ function DialogueList({
   composition,
   sentences,
   numbering,
+  archivedNumbering,
 }: {
   dialogues: Dialogue[];
   composition: DialogueComposition | undefined;
   sentences: KeySentence[];
   /** Day 자료(사용자 문장): 요청 때의 문장 번호 */
   numbering?: Map<string, number>;
+  /** 보관된 Day 자료: 대화문 id → 그 자료의 요청 때 번호 */
+  archivedNumbering?: Map<string, Map<string, number>>;
 }) {
   if (dialogues.length === 0) {
     return (
@@ -373,9 +393,20 @@ function DialogueList({
       <p className="text-sm text-muted">
         핵심 문장 {sentences.length}개를 대화문 {dialogues.length}개로 구성했습니다.
       </p>
-      {dialogues.filter((d) => d.generatedBy === 'ai').map((d) => (
-        <DayDialogueInline key={d.id} dialogue={d} sentences={sentences} numbering={numbering} />
+      {dialogues.filter((d) => d.generatedBy === 'ai' && !d.archivedAt).map((d) => (
+        // 보관된 Day 자료가 있을 때만 '현재 자료' 배지 (일반 영상·보관 자료가 없는 Day 화면은 그대로)
+        <DayDialogueInline key={d.id} dialogue={d} sentences={sentences} numbering={numbering} current={dialogues.some((x) => x.generatedBy === 'ai' && !!x.archivedAt)} />
       ))}
+      {dialogues.some((d) => d.generatedBy === 'ai' && d.archivedAt) && (
+        <section className="space-y-3 rounded-2xl border border-dashed border-line-strong p-3" data-testid="archived-dialogues">
+          <p className="text-sm font-semibold text-muted">보관된 Day 대화문 · 오늘 복습에는 나오지 않아요 (암기 연습은 계속할 수 있어요)</p>
+          {dialogues
+            .filter((d) => d.generatedBy === 'ai' && d.archivedAt)
+            .map((d) => (
+              <DayDialogueInline key={d.id} dialogue={d} sentences={sentences} numbering={archivedNumbering?.get(d.id)} archived />
+            ))}
+        </section>
+      )}
       {dialogues.filter((d) => d.generatedBy !== 'ai').map((d) => {
         const keyCount = d.lines.flatMap((l) => l.segments).filter((s) => s.kind === 'key').length;
         return (
@@ -409,7 +440,7 @@ function DialogueList({
 }
 
 /** Day 통합 대화문 — 영상 화면에서 바로 읽고 암기로 이어 간다 */
-function DayDialogueInline({ dialogue, sentences, numbering }: { dialogue: Dialogue; sentences: KeySentence[]; numbering?: Map<string, number> }) {
+function DayDialogueInline({ dialogue, sentences, numbering, archived = false, current = false }: { dialogue: Dialogue; sentences: KeySentence[]; numbering?: Map<string, number>; archived?: boolean; current?: boolean }) {
   const [showKorean, setShowKorean] = useState(true);
   const useful = useUseful(dialogue);
   const [openRef, setOpenRef] = useState<string | null>(null);
@@ -425,8 +456,9 @@ function DayDialogueInline({ dialogue, sentences, numbering }: { dialogue: Dialo
       : sentences.filter((s) => s.origin === 'ai_extracted' || used.has(s.id)).sort((a, b) => (a.aiNumber ?? a.order) - (b.aiNumber ?? b.order));
   const numberOf = (s: KeySentence, i: number) => (byRequest ? numbering!.get(s.id)! : fromUser ? i + 1 : (s.aiNumber ?? s.order));
   return (
-    <Card className="space-y-3 p-4" data-testid="day-dialogue">
+    <Card className={`space-y-3 p-4 ${archived ? 'bg-canvas' : ''}`} data-testid={archived ? 'archived-day-dialogue' : 'day-dialogue'}>
       <div className="flex flex-wrap items-center gap-2">
+        {archived ? <Badge>보관된 자료 · {formatArchivedAt(dialogue.archivedAt)}</Badge> : current ? <Badge tone="ok">현재 자료</Badge> : null}
         <Badge tone="brand">통합 대화문</Badge>
         {dialogue.sourceDays?.map((d) => (
           <Badge key={d} tone="info">
@@ -489,5 +521,100 @@ function DayDialogueInline({ dialogue, sentences, numbering }: { dialogue: Dialo
         </LinkButton>
       </div>
     </Card>
+  );
+}
+
+/** 암기 진도 한 줄 요약 (확인 창·보관 자료 표시) */
+function progressLabelOf(p: DialogueProgress | undefined): string {
+  if (!p) return '암기 시작 전';
+  if (p.memorized) return '암기 완료';
+  return p.highestCompletedStep > 0 ? `암기 ${p.highestCompletedStep}/5단계까지 완료` : '암기 시작 전';
+}
+
+const formatArchivedAt = (iso: string | undefined) => (iso ? new Date(iso).toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' }) + ' 보관' : '보관됨');
+
+/**
+ * 이전 Day 자료 (보관됨) — 지우지 않고 보관한 자료. 원문 문장(그 자료의 번호)·암기 진도를 보여 주고,
+ * 대화문 보기·암기 연습(진도는 그 대화문에만 기록)과 '이 자료로 되돌리기'(확인 창)를 제공한다
+ */
+function DayArchivedMaterials({
+  videoId,
+  archived,
+  sentences,
+  progress,
+  current,
+}: {
+  videoId: string;
+  archived: DayMaterialView[];
+  sentences: KeySentence[];
+  progress: Map<string, DialogueProgress>;
+  current: { title: string; count: number } | null;
+}) {
+  const confirm = useConfirm();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  return (
+    <details className="rounded-2xl border border-dashed border-line-strong bg-canvas p-3" data-testid="archived-materials">
+      <summary className="cursor-pointer text-sm font-semibold text-muted">이전 Day 자료 (보관됨) {archived.length}개 · 오늘 복습에는 나오지 않아요</summary>
+      <p className="mt-2 text-xs text-subtle">지우지 않고 보관한 자료예요. 대화문·암기 진도·복습 기록은 그대로이고, 암기 연습은 계속할 수 있어요 (진도는 그 대화문에만 기록돼요). 되돌리면 복습 기록을 이어서 써요.</p>
+      <div className="mt-3 space-y-3">
+        {archived.map((a) => {
+          const list = sentences.filter((s) => a.numbering.has(s.id)).sort((x, y) => a.numbering.get(x.id)! - a.numbering.get(y.id)!);
+          return (
+            <Card key={a.dialogue.id} className="p-3" data-testid="archived-material">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge>보관된 자료 · {formatArchivedAt(a.dialogue.archivedAt)}</Badge>
+                <span className="text-xs text-muted">문장 {a.savedSentenceCount}개 · {progressLabelOf(progress.get(a.dialogue.id))}</span>
+              </div>
+              <p className="mt-1.5 font-bold">{a.dialogue.title}</p>
+              <ol className="mt-2 space-y-1 text-sm">
+                {list.map((s) => (
+                  <li key={s.id} className="en">
+                    {a.numbering.get(s.id)}. {s.english}
+                  </li>
+                ))}
+              </ol>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <LinkButton to={`/dialogues/${a.dialogue.id}`} size="sm" variant="secondary">
+                  대화문 보기
+                </LinkButton>
+                <LinkButton to={`/dialogues/${a.dialogue.id}/memorize`} size="sm" variant="secondary" data-testid="archived-memorize">
+                  암기 연습
+                </LinkButton>
+                <Button
+                  size="sm"
+                  variant="soft"
+                  disabled={busy}
+                  data-testid="archived-restore"
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: '이 자료로 되돌릴까요?',
+                      message: [
+                        '되돌리면 현재 자료가 바뀌어요.',
+                        `· 현재 자료가 될 자료: 보관된 “${a.dialogue.title}” (${formatArchivedAt(a.dialogue.archivedAt)} · 문장 ${a.savedSentenceCount}개)`,
+                        current ? `· 보관될 자료: 지금 현재 자료 “${current.title}” (문장 ${current.count}개)` : '',
+                        '',
+                        '두 자료 모두 지우지 않고, 각자의 암기 진도와 복습 기록은 그대로예요. 보관된 자료는 오늘 복습에서만 빠져요.',
+                      ].filter((x, i) => x || i === 3).join('\n'),
+                      confirmLabel: '이 자료로 되돌리기',
+                    });
+                    if (!ok) return;
+                    setBusy(true);
+                    try {
+                      const r = await prepController.restoreDay(videoId, a.dialogue.id);
+                      toast(r === 'ok' ? '보관된 자료를 현재 자료로 되돌렸어요' : r === 'busy' ? 'Day 자료 요청이 대기·진행 중이라 지금은 되돌릴 수 없어요.' : r === 'already' ? '이미 현재 자료예요.' : '자료가 바뀌어 되돌리지 않았어요. 화면을 확인해 주세요.', r === 'ok' || r === 'already' ? 'success' : 'error');
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  이 자료로 되돌리기
+                </Button>
+              </div>
+            </Card>
+          );
+        })}
+      </div>
+    </details>
   );
 }

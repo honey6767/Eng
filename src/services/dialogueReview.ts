@@ -76,6 +76,8 @@ export function dialogueReviewSchedule(input: ReviewInput, now = new Date()): Di
   const due: DialogueReviewItem[] = [];
   const upcoming: DialogueReviewItem[] = [];
   for (const d of input.dialogues) {
+    // 보관된 Day 자료는 오늘 복습에서만 뺀다 (복습 기록은 그대로 — 되돌리면 같은 기록으로 다시 나온다)
+    if (d.archivedAt) continue;
     const saved = stateById.get(d.id);
     const p = progressById.get(d.id);
     const at = memorizedDate(p);

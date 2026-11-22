@@ -72,6 +72,8 @@ export function buildCandidateGroups(ctx: CombineContext): CandidateGroup[] {
   }
   const items = [...ctx.items]
     .filter((i) => i.kind === 'core' || i.kind === 'chunk' || i.kind === 'key')
+    // 보관된 Day 자료의 학습 항목은 후보에서 뺀다 (현재 자료의 같은 표현과 겹치지 않게 · 항목 자체는 그대로)
+    .filter((i) => !(i.contentRequestId && ctx.archivedRequestIds?.has(i.contentRequestId)))
     .filter((i) => !hidden.has(i.id))
     .sort((a, b) => rank(a.kind) - rank(b.kind));
   for (const item of items) {

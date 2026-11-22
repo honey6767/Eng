@@ -316,6 +316,14 @@ export interface Dialogue extends BaseRecord {
   aiRequestId?: string;
   /** 빈칸 암기 자료 (AI 없이 기기에서 계산) */
   blankPlan?: BlankPlan;
+  /**
+   * Day 자료 보관 — '기존 자료 보관하고 새로 만들기'로 다른 Day 대화문이 현재 자료가 됐을 때만 붙는다 (없으면 현재 자료).
+   * 대화문·암기 진도·복습 기록은 지우거나 바꾸지 않는다. 보관 자료는 오늘 복습에서만 빠지고, 되돌리면 이 표시만 뗀다
+   */
+  archivedAt?: ISODateString;
+  archivedBy?: 'day_rebuild';
+  /** 이 자료 대신 현재 자료가 된 Day 대화문 id */
+  replacedById?: string;
 }
 
 /**
