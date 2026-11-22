@@ -8,7 +8,8 @@ import { makeJob, POLL_MS, RETRY_MS, stepJob } from '@/services/extraction/runne
 import { hasContent, seriesOf, transcriptText } from '@/services/content/contentService';
 import { parseDayNumber } from '@/db/upgradeV2toV3';
 import { createId } from '@/utils/id';
-import { daySentenceProblem, daySeriesOf, excludedSetOf, includedDaySentences } from '@/services/days/daySeries';
+import { daySentenceProblem, daySeriesOf, excludedSetOf, includedDaySentences, materializeSubtitleCandidates, withSubtitleCandidates } from '@/services/days/daySeries';
+import { currentTranscriptOf } from '@/services/days/numberedSentences';
 import { nextPacificMidnight } from '@/utils/pacific';
 import { aiSentencesOf, buildDayPackRequest, buildDayUserRequest, buildPackRequest, daySentenceMap, hasDayDialogue, planPack, validateDayPack, validatePack } from './packService';
 
@@ -90,8 +91,9 @@ export function computeRows(ov: PrepOverview, st: PrepState): PrepRow[] {
       const retrying = st.retry.includes(v.id) && manual.has(v.id);
       const requested = (st.queue.includes(v.id) && manual.has(v.id)) || retrying;
       const status: PrepRowStatus = done ? 'ready' : failure && !retrying ? failure.status : requested ? 'queued' : 'not_queued';
-      // 문장 수 = Day 자료에 실제로 쓰는 문장 (뺀 문장 제외)
-      rows.push({ video: v, dayNumber: series.dayNumber, stage: done ? 'done' : 'dayuser', status, failure: done ? null : failure, inflight: false, series: 'day', daySentences: includedDaySentences(sentences, excludedSetOf(ov.dayExclusions, v.id)).length });
+      // 문장 수 = Day 자료에 실제로 쓰는 문장 (뺀 문장 제외) — 자막 번호 문장(아직 저장 전) 포함
+      const material = withSubtitleCandidates(v.id, sentences, currentTranscriptOf(ov.transcripts.filter((t) => t.videoId === v.id)), excludedSetOf(ov.dayReviewConfirmed ?? {}, v.id));
+      rows.push({ video: v, dayNumber: series.dayNumber, stage: done ? 'done' : 'dayuser', status, failure: done ? null : failure, inflight: false, series: 'day', daySentences: includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length });
       continue;
     }
     const items = ov.items.filter((i) => i.videoId === v.id);
@@ -277,14 +279,18 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   const resuming = !!prev && (prev.status === 'sent' || (prev.status === 'succeeded' && !!prev.resultText));
   // Day 자료에서 뺀 문장은 개수·길이 검사와 요청에서 모두 빠진다
   const excluded = await deps.store.getDayExcluded(video.id);
+  // 재료 계산용 문장: 저장된 문장 + 자막의 번호 문장(아직 저장 전 — 결과를 저장할 때 자료에 쓰인 것만 추가)
+  // 확인 필요 문장은 사용자가 확인하고 넣은 것만 (확인하지 않은 문장은 요청에 보내지 않음)
+  const confirmed = await deps.store.getDayReviewConfirmed(video.id);
+  const material = withSubtitleCandidates(video.id, ctx.sentences, ctx.transcript, confirmed);
   if (!resuming) {
-    const problem = daySentenceProblem(includedDaySentences(ctx.sentences, excluded));
+    const problem = daySentenceProblem(includedDaySentences(material, excluded));
     if (problem) return { kind: 'fail', stage: 'dayuser', code: 'day_sentences', message: problem, httpStatus: null };
   }
   // 앞 결과가 규칙(고른 문장 모두 원문 그대로)에 맞지 않아 다시 누른 경우: 같은 문장으로 새로 생성 (서버 보관 결과를 다시 받지 않게)
   const prevBody = prev?.body && prev.body.task === 'daypack' ? prev.body : null;
   const variant = prev?.status === 'failed' && prev.error?.code === 'invalid_result' ? (prevBody?.variant ?? 1) + 1 : 1;
-  const out = await runAiTask(key, () => buildDayUserRequest(video, ctx.day, ctx.sentences, excluded, variant), deps, (p) => onNote({ stage: 'dayuser', note: p.phase === 'processing' ? p.note : p.phase === 'sending' ? '요청 보내는 중' : undefined }), signal, { retryFailed: retry, origin: 'user' });
+  const out = await runAiTask(key, () => buildDayUserRequest(video, ctx.day, material, excluded, variant), deps, (p) => onNote({ stage: 'dayuser', note: p.phase === 'processing' ? p.note : p.phase === 'sending' ? '요청 보내는 중' : undefined }), signal, { retryFailed: retry, origin: 'user' });
   if (!out.ok) {
     if (PAUSE_CODES.has(out.code)) return pauseFor(out.code, out.message, out.httpStatus, now());
     return { kind: 'fail', stage: 'dayuser', code: out.code, message: out.message, httpStatus: out.httpStatus };
@@ -301,13 +307,21 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   let changed = false;
   // 저장 직전의 뺀 문장 기준으로 다시 맞춰 본다 (보낸 뒤 빼기·다시 넣기를 했다면 저장하지 않음)
   const excludedNow = await deps.store.getDayExcluded(video.id);
+  const confirmedNow = await deps.store.getDayReviewConfirmed(video.id);
   const applied = await deps.store.applyPack(video.id, (c) => {
-    const map = daySentenceMap(sent, c.existingSentences, excludedNow);
+    // 저장 직전의 문장 기준 (자막 번호 문장은 같은 자막이면 같은 id)
+    const current = withSubtitleCandidates(video.id, c.existingSentences, ctx.transcript, confirmedNow);
+    const map = daySentenceMap(sent, current, excludedNow);
     if (!map) {
       changed = true;
       return { sentences: [], expressions: [], items: [], dialogue: null, summary: { sentences: 0, chunks: 0, core: 0, lines: 0, sourcedLines: 0 } };
     }
-    return planPack({ ...c, dayNumber, content: null, pack: v.pack, requestId: out.requestId, now: now().toISOString(), newId: deps.newId ?? createId, sentenceIdByNumber: map });
+    const iso = now().toISOString();
+    const usedIds = new Set(map.values());
+    // 자료에 쓰인 자막 번호 문장을 핵심 문장으로 추가 (추가만 — 기존 문장·학습 기록은 그대로)
+    const added = materializeSubtitleCandidates(current.filter((s) => usedIds.has(s.id)), c.existingSentences, iso);
+    const plan = planPack({ ...c, existingSentences: [...c.existingSentences, ...added], dayNumber, content: null, pack: v.pack, requestId: out.requestId, now: iso, newId: deps.newId ?? createId, sentenceIdByNumber: map });
+    return added.length ? { ...plan, sentences: [...added, ...plan.sentences] } : plan;
   });
   if (changed) return failTask('sentences_changed', '요청을 보낸 뒤 핵심 문장이 바뀌어 결과를 저장하지 않았어요. 문장을 확인하고 다시 만들어 주세요.');
   // applied === null: 그 사이 Day 자료가 이미 생겼음 → 기존 자료를 그대로 두고 끝

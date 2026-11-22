@@ -276,6 +276,21 @@ export function createPrepController(deps: PrepControllerDeps) {
       await refresh();
       return r;
     },
+    /**
+     * 확인 필요 자막 번호 문장을 확인하고 Day 자료에 넣기 / 확인 취소 (Day 1~100 영상).
+     * 요청이 대기·진행 중이거나 Day 자료가 이미 있으면 바꾸지 않는다. 문장·뺀 문장·학습·복습 기록은 건드리지 않음
+     */
+    async setDayReviewConfirmed(videoId: string, sentenceId: string, confirmed: boolean): Promise<DayExclusionResult | 'busy' | 'not_day'> {
+      const { rows } = await refresh();
+      const row = rows.find((r) => r.video.id === videoId);
+      if (!row || row.series !== 'day') return 'not_day';
+      if (row.status === 'ready') return 'has_material';
+      const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
+      if (running || row.status === 'queued') return 'busy';
+      const r = await deps.store.setDayReviewConfirmed(videoId, sentenceId, confirmed);
+      await refresh();
+      return r;
+    },
     /** Gemini 처리 실패로 멈춘 대기열을 사용자가 이어서 (실패한 영상은 다시 보내지 않음) */
     async continueQueue() {
       await clearServerPause();

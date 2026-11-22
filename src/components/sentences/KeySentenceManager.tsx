@@ -49,6 +49,7 @@ export function KeySentenceManager({
   excludedIds,
   hasMaterial = false,
   dayIncludedCount,
+  daySavedCount,
 }: {
   video: Video;
   transcript: Transcript | undefined;
@@ -66,6 +67,8 @@ export function KeySentenceManager({
   hasMaterial?: boolean;
   /** Day 영상: Day 자료에 실제로 쓰는 문장 수 (영상 원문 후보 포함, 뺀 문장·중복 제외) — 20개 제한에 쓴다 */
   dayIncludedCount?: number;
+  /** Day 영상: 이미 저장된 Day 자료의 문장 수 (자료가 있을 때만) — 새 Day 자료 재료 수와 따로 보여 준다 */
+  daySavedCount?: number | null;
 }) {
   const sorted = [...sentences].sort((a, b) => a.order - b.order);
   const max = day ? DAY_SENTENCE_MAX : KEY_SENTENCE_COUNT;
@@ -73,6 +76,8 @@ export function KeySentenceManager({
   const counted = day && excludedIds ? sentences.filter((s) => !excludedIds.has(s.id)) : sentences;
   const excludedCount = sentences.length - counted.length;
   const total = day && dayIncludedCount !== undefined ? dayIncludedCount : counted.length;
+  // Day 자료가 이미 있으면 이 숫자는 '새 Day 자료 재료' — 기존 저장 자료의 문장 수(daySavedCount)와 따로 보여 준다
+  const newMaterial = !!(day && hasMaterial);
   const remaining = max - total;
 
   return (
@@ -80,11 +85,17 @@ export function KeySentenceManager({
       <Card className="p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-bold">
-            핵심 문장 <span data-testid="key-sentence-count">{total}</span> / {max}
+            {newMaterial ? '새 Day 자료 재료' : '핵심 문장'} <span data-testid="key-sentence-count">{total}</span> / {max}
             {excludedCount > 0 && <span className="ml-1.5 text-sm font-semibold text-muted" data-testid="day-excluded-count">· 뺀 문장 {excludedCount}</span>}
           </h3>
           {day ? (
-            <Badge tone={total ? 'ok' : 'warn'}>{total ? `Day 자료 재료 ${total}개` : '1개 이상 입력'}</Badge>
+            newMaterial && daySavedCount !== undefined && daySavedCount !== null ? (
+              <span data-testid="key-sentence-saved-count">
+                <Badge tone="ok">기존 저장 자료 {daySavedCount}개</Badge>
+              </span>
+            ) : (
+              <Badge tone={total ? 'ok' : 'warn'}>{total ? `Day 자료 재료 ${total}개` : '1개 이상 입력'}</Badge>
+            )
           ) : remaining === 0 ? (
             <Badge tone="ok">선정 완료</Badge>
           ) : (

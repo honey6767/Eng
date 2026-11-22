@@ -224,7 +224,7 @@ async function main() {
       await confirmDialog('저장');
       await page.waitForTimeout(300);
     }
-    check('핵심 문장 5/20 (원문 후보 2 + 직접 넣은 3, Day는 최대 20개)', (await page.getByTestId('day-sentence-count').textContent())?.trim() === '핵심 문장 5/20' && /영상 원문 후보 2개 \+ 직접 넣은 문장 3개/.test((await page.getByTestId('day-material-breakdown').textContent()) ?? ''));
+    check('핵심 문장 5/20 (원문 후보 2 + 직접 넣은 3, Day는 최대 20개)', (await page.getByTestId('day-sentence-count').textContent())?.trim() === '핵심 문장 5/20' && /영상 번호 문장 2개 \+ 직접 넣은 문장 3개/.test((await page.getByTestId('day-material-breakdown').textContent()) ?? ''));
     check('상태 "만들기 전" + 버튼 활성', (await card.getAttribute('data-state')) === 'ready_to_make' && !(await page.getByTestId('day-make').isDisabled()));
     const sentBefore = sends.length;
     check('문장을 넣기만 해서는 AI 요청 없음', sends.length === sentBefore && sends.filter((s) => dayYt.has(s.videoId)).length === 0);

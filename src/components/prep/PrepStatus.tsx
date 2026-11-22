@@ -6,7 +6,8 @@ import type { AiUsageResponse } from '@/types/aiApi';
 import type { PrepSnapshot } from '@/services/prep/prepController';
 import type { PrepRow, PrepStage } from '@/services/prep/prepRunner';
 import type { KeySentence } from '@/types/models';
-import { daySentenceLabel, daySentenceProblem, DAY_SENTENCE_MAX, excludedDaySentences, includedDaySentences, isOriginalCandidate } from '@/services/days/daySeries';
+import { daySentenceLabel, daySentenceProblem, DAY_SENTENCE_MAX, excludedDaySentences, includedDaySentences, isOriginalCandidate, isSubtitleNumbered } from '@/services/days/daySeries';
+import { normalizeExpressionKey } from '@/utils/text';
 import { useToast } from '@/hooks/useToast';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -295,7 +296,22 @@ export function PrepBadge({ videoId }: { videoId: string }) {
  * Day 1~100 영상의 Day 자료 — 사용자가 입력하거나 자막에서 고른 핵심 문장(1~20개)으로, 버튼을 눌렀을 때만 AI 요청 1회.
  * AI가 뽑은 문장·자막은 보내지 않는다. 이미 Day 자료가 있으면 다시 만들지 않는다.
  */
-export function DayMaterialCard({ videoId, dayNumber, sentences, hasMaterial, excludedIds = new Set() }: { videoId: string; dayNumber: number; sentences: KeySentence[]; hasMaterial: boolean; excludedIds?: ReadonlySet<string> }) {
+export function DayMaterialCard({
+  videoId,
+  dayNumber,
+  sentences,
+  hasMaterial,
+  excludedIds = new Set(),
+  savedCount = null,
+}: {
+  videoId: string;
+  dayNumber: number;
+  sentences: KeySentence[];
+  hasMaterial: boolean;
+  excludedIds?: ReadonlySet<string>;
+  /** 이미 저장된 Day 자료의 문장 수 (자료가 있을 때만) — 새 Day 자료 재료 수와 따로 보여 준다 */
+  savedCount?: number | null;
+}) {
   const snap = usePrep();
   const usage = useAiUsage(snap.status.kind);
   const row = snap.rows.find((r) => r.video.id === videoId);
@@ -317,20 +333,38 @@ export function DayMaterialCard({ videoId, dayNumber, sentences, hasMaterial, ex
         <span data-testid="day-material-state">
           <Badge tone={done ? 'ok' : failure ? 'danger' : running || queued ? 'info' : undefined}>{state}</Badge>
         </span>
-        <span className="ml-auto text-xs text-muted" data-testid="day-sentence-count">
-          핵심 문장 {mine.length}/{DAY_SENTENCE_MAX}
-          {left.length > 0 && ` · 뺀 문장 ${left.length}`}
-        </span>
+        {done ? (
+          // 기존 자료가 있으면: 저장된 자료의 문장 수와 지금 재료로 새로 만든다면 쓸 문장 수를 따로 (서로 대체하지 않음)
+          <span className="ml-auto text-xs text-muted" data-testid="day-sentence-count">
+            {savedCount !== null && <span data-testid="day-saved-count">기존 저장 자료 {savedCount}개</span>}
+            {savedCount !== null && ' · '}
+            <span data-testid="day-new-material-count">새 Day 자료 재료 {mine.length}개</span>
+            {left.length > 0 && ` · 뺀 문장 ${left.length}`}
+          </span>
+        ) : (
+          <span className="ml-auto text-xs text-muted" data-testid="day-sentence-count">
+            핵심 문장 {mine.length}/{DAY_SENTENCE_MAX}
+            {left.length > 0 && ` · 뺀 문장 ${left.length}`}
+          </span>
+        )}
       </div>
       {done ? (
-        <p className="mt-1 text-sm text-muted">이 Day의 학습 자료가 있어요. 이미 만든 자료는 다시 만들거나 덮어쓰지 않아요.</p>
+        <p className="mt-1 text-sm text-muted">
+          이 Day의 학습 자료가 있어요{savedCount !== null ? ` (저장된 자료의 문장 ${savedCount}개)` : ''}. 이미 만든 자료는 다시 만들거나 덮어쓰지 않아요.
+          {mine.length !== savedCount && <span className="mt-0.5 block text-xs text-subtle">새 Day 자료 재료 {mine.length}개는 지금의 번호 문장·직접 넣은 문장 기준이에요. 기존 자료에는 반영되지 않아요.</span>}
+        </p>
       ) : (
         <>
           <p className="mt-1 text-sm text-muted">
-            영상 원문 후보(AI가 자막에서 찾은 번호 문장)와 직접 입력하거나 자막에서 고른 문장(합쳐서 1~{DAY_SENTENCE_MAX}개)으로 공통 핵심 Chunk와 Day 대화문을 만들어요. 넣은 문장은 모두 원문 그대로 대화문에 들어가요. 뺀 문장과 자막은 보내지 않아요.
+            영상 번호 문장(자막에 번호와 함께 나온 문장 전체 · 예전에 AI가 찾은 번호 문장)과 직접 입력하거나 자막에서 고른 문장(합쳐서 1~{DAY_SENTENCE_MAX}개)으로 공통 핵심 Chunk와 Day 대화문을 만들어요. 넣은 문장은 모두 원문 그대로 대화문에 들어가요. 뺀 문장, 주요 표현의 짧은 표현(Chunk), 자막 전체는 보내지 않아요.
             {mine.length > 0 && (
               <span className="mt-0.5 block text-xs text-subtle" data-testid="day-material-breakdown">
-                보낼 문장: 영상 원문 후보 {mine.filter(isOriginalCandidate).length}개 + 직접 넣은 문장 {mine.filter((x) => !isOriginalCandidate(x)).length}개
+                보낼 문장: 영상 번호 문장 {mine.filter(isOriginalCandidate).length}개 + 직접 넣은 문장 {mine.filter((x) => !isOriginalCandidate(x)).length}개
+              </span>
+            )}
+            {sentences.some((x) => x.numberReview) && (
+              <span className="mt-0.5 block text-xs text-warn" data-testid="day-material-review-held">
+                확인 필요 {sentences.filter((x) => x.numberReview).length}개는 확인하기 전까지 보내지 않아요.
               </span>
             )}
           </p>
@@ -407,21 +441,86 @@ export function DayExclusionToggle({ videoId, sentenceId, excluded, hasMaterial 
 }
 
 /**
+ * 확인 필요 자막 번호 문장: 확인하고 Day 자료에 넣기 / 확인 취소. appMeta 'dayReviewConfirmed'만 바꾼다.
+ * Day 자료가 이미 있으면 보여 주지 않고, 요청 대기·진행 중에는 누를 수 없다.
+ */
+export function DayReviewConfirmToggle({ videoId, sentenceId, confirmed, hasMaterial }: { videoId: string; sentenceId: string; confirmed: boolean; hasMaterial: boolean }) {
+  const snap = usePrep();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const row = snap.rows.find((r) => r.video.id === videoId);
+  if (hasMaterial || row?.status === 'ready') return null;
+  const running = snap.status.kind === 'running' && snap.status.videoId === videoId;
+  const locked = running || row?.status === 'queued';
+  return (
+    <Button
+      size="sm"
+      variant={confirmed ? 'ghost' : 'soft'}
+      disabled={busy || locked}
+      title={locked ? 'Day 자료 요청이 대기·진행 중이라 바꿀 수 없어요' : undefined}
+      data-testid={confirmed ? 'day-review-unconfirm' : 'day-review-confirm'}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          const r = await prepController.setDayReviewConfirmed(videoId, sentenceId, !confirmed);
+          if (r !== 'ok') toast(r === 'busy' ? 'Day 자료 요청이 대기·진행 중이라 바꿀 수 없어요.' : r === 'has_material' ? '이미 Day 자료가 있어 바꿀 수 없어요.' : '바꿀 수 없는 문장이에요.', 'error');
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {confirmed ? '확인 취소 (다시 제외)' : '확인했어요 · Day 자료에 넣기'}
+    </Button>
+  );
+}
+
+/**
  * 영상 원문 후보 — 예전에 AI가 자막에서 찾아 저장한 번호 문장. 실제 영상 원문이라고 확정하지 않는다.
  * 기본으로 Day 자료에 포함되고, 틀리거나 원하지 않는 문장은 뺄 수 있다 (문장 자체는 고치거나 지우지 않음)
  */
-export function DayCandidatesCard({ videoId, candidates, excludedIds, hasMaterial }: { videoId: string; candidates: KeySentence[]; excludedIds: ReadonlySet<string>; hasMaterial: boolean }) {
+export function DayCandidatesCard({
+  videoId,
+  candidates,
+  excludedIds,
+  hasMaterial,
+  materialTexts,
+}: {
+  videoId: string;
+  candidates: KeySentence[];
+  excludedIds: ReadonlySet<string>;
+  hasMaterial: boolean;
+  /** 이미 Day 자료가 있을 때: 그 자료에 들어간 문장(정규화한 글자) — 자료에 없는 번호 문장을 알려 준다 */
+  materialTexts?: ReadonlySet<string>;
+}) {
   if (!candidates.length) return null;
-  const used = candidates.filter((c) => !excludedIds.has(c.id)).length;
+  // 포함 = 뺀 문장도 아니고, 확인 필요(확인 전)도 아님
+  const used = candidates.filter((c) => !excludedIds.has(c.id) && !c.numberReview).length;
+  const fromSubtitle = candidates.every((c) => isSubtitleNumbered(c));
+  const missing = materialTexts ? candidates.filter((c) => !materialTexts.has(normalizeExpressionKey(c.english))).length : 0;
   return (
     <Card className="p-4" data-testid="day-candidates">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-bold">영상 원문 후보 (AI가 자막에서 찾음 · 확인 필요)</h3>
+        <h3 className="font-bold">{fromSubtitle ? '영상 번호 문장 (자막에서 그대로 가져옴)' : '영상 원문 후보 (AI가 자막에서 찾음 · 확인 필요)'}</h3>
         <span className="ml-auto text-xs text-muted" data-testid="day-candidates-count">
           {candidates.length}개 중 {used}개 포함
         </span>
       </div>
-      <p className="mt-1 text-sm text-muted">예전에 AI가 자막에서 찾은 번호 문장이에요. 실제 영상 원문과 다를 수 있으니 확인해 주세요. 기본으로 Day 자료에 포함되고, 틀리거나 원하지 않는 문장은 ‘Day 자료에서 빼기’를 눌러 주세요 (문장은 고치거나 지우지 않아요).</p>
+      <p className="mt-1 text-sm text-muted">
+        {fromSubtitle
+          ? '저장된 자막에서 번호가 붙은 문장 전체를 그대로 가져왔어요 (AI가 만들거나 고치지 않음). 자막이 틀렸을 수 있으니 확인해 주세요. '
+          : '예전에 AI가 자막에서 찾은 번호 문장이에요. 실제 영상 원문과 다를 수 있으니 확인해 주세요. '}
+        기본으로 Day 자료에 포함되고, 틀리거나 원하지 않는 문장은 ‘Day 자료에서 빼기’를 눌러 주세요 (문장은 고치거나 지우지 않아요). 주요 표현의 짧은 표현(Chunk)은 핵심 문장에 넣지 않아요.
+      </p>
+      {candidates.some((c) => c.numberReview) && (
+        <p className="mt-2 rounded-xl bg-warn-soft p-2.5 text-sm text-warn" data-testid="day-candidates-review">
+          확인 필요 {candidates.filter((c) => c.numberReview).length}개는 Day 자료에서 기본으로 제외했어요 (요청에 보내지 않음). 자막에서 번호 문장이 끝맺음 없이 끊겼고, 다음 줄이 이어지는 말인지 설명인지 확실하지 않아 합치지 않았어요. 자막 탭에서 확인하고 문장이 맞으면 ‘확인했어요 · Day 자료에 넣기’를, 잘린 문장이면 자막에서 골라 넣어 주세요.
+        </p>
+      )}
+      {hasMaterial && missing > 0 && (
+        <p className="mt-2 rounded-xl bg-warn-soft p-2.5 text-sm text-warn" data-testid="day-candidates-missing">
+          이미 만든 Day 자료에는 이 중 {missing}개 문장이 들어 있지 않아요. 기존 자료와 학습·복습 기록은 그대로 두며, 자동으로 다시 만들지 않아요.
+        </p>
+      )}
       <ol className="mt-3 space-y-2">
         {candidates.map((c) => {
           const excluded = excludedIds.has(c.id);
@@ -432,10 +531,33 @@ export function DayCandidatesCard({ videoId, candidates, excludedIds, hasMateria
                 <div className="min-w-0 flex-1">
                   <p className="en text-[16px] font-semibold leading-snug text-ink">{c.english}</p>
                   {c.korean && <p className="mt-0.5 text-sm text-muted">{c.korean}</p>}
+                  {(c.numberReview || c.numberReviewConfirmed) && (
+                    <p className="mt-1 text-xs text-warn" data-testid="day-candidate-review-reason">
+                      확인 필요 사유: 자막의 이 번호 문장이 끝맺음 없이 끊겼고, 다음 줄이 이어지는 말인지 설명인지 확실하지 않아 합치지 않았어요. 자막 탭에서 원문을 확인해 주세요.
+                    </p>
+                  )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    <Badge tone="info">영상 원문 후보</Badge>
+                    <Badge tone="info">{isSubtitleNumbered(c) ? '자막 번호 문장' : '영상 원문 후보'}</Badge>
                     {excluded && <Badge tone="warn">Day 자료에서 뺌</Badge>}
-                    <DayExclusionToggle videoId={videoId} sentenceId={c.id} excluded={excluded} hasMaterial={hasMaterial} />
+                    {c.numberReview && (
+                      <span data-testid="day-candidate-review">
+                        <Badge tone="warn">확인 필요 · Day 자료에서 제외됨</Badge>
+                      </span>
+                    )}
+                    {c.numberReviewConfirmed && (
+                      <span data-testid="day-candidate-review-confirmed">
+                        <Badge tone="ok">확인함</Badge>
+                      </span>
+                    )}
+                    {materialTexts && !materialTexts.has(normalizeExpressionKey(c.english)) && (
+                      <span data-testid="day-candidate-not-in-material">
+                        <Badge tone="warn">기존 자료에 없음</Badge>
+                      </span>
+                    )}
+                    {c.numberReview || c.numberReviewConfirmed ? (
+                      <DayReviewConfirmToggle videoId={videoId} sentenceId={c.id} confirmed={!!c.numberReviewConfirmed} hasMaterial={hasMaterial} />
+                    ) : null}
+                    {!c.numberReview && <DayExclusionToggle videoId={videoId} sentenceId={c.id} excluded={excluded} hasMaterial={hasMaterial} />}
                   </div>
                 </div>
               </div>
@@ -443,6 +565,37 @@ export function DayCandidatesCard({ videoId, candidates, excludedIds, hasMateria
           );
         })}
       </ol>
+    </Card>
+  );
+}
+
+/**
+ * 자막에 번호 목록이 있지만 어느 것이 예문인지 확실하지 않아 자동으로 넣지 않은 경우 (읽기 전용 안내)
+ * - multiple_lists: 문장처럼 보이는 번호 목록이 둘 이상
+ * - not_sentences: 문장으로 끝맺는 목록이 없음 (표현 목록일 수 있음)
+ */
+export function DayNumberedHeldCard({ lists, reason }: { lists: { number: number; text: string }[][]; reason: 'multiple_lists' | 'not_sentences' | null }) {
+  if (!lists.length) return null;
+  return (
+    <Card className="p-4" data-testid="day-numbered-held" data-reason={reason ?? ''}>
+      <h3 className="font-bold">번호 목록 후보 (자동으로 넣지 않음)</h3>
+      <p className="mt-1 text-sm text-muted">
+        {reason === 'multiple_lists'
+          ? `자막에 문장처럼 보이는 번호 목록이 ${lists.length}개 있어 어느 것이 예문인지 확실하지 않아요.`
+          : '자막의 번호 목록이 문장으로 끝맺지 않아 예문인지 짧은 표현(Chunk) 목록인지 확실하지 않아요.'}{' '}
+        Day 자료에 자동으로 넣지 않았어요. 예문이 맞다면 아래 ‘자막에서 고르기’로 넣어 주세요.
+      </p>
+      <div className="mt-3 space-y-3">
+        {lists.map((l, li) => (
+          <ol key={li} className="space-y-1 rounded-xl bg-canvas p-2.5 text-sm" data-testid="day-numbered-held-list">
+            {l.map((x) => (
+              <li key={x.number} className="en">
+                {x.number}. {x.text}
+              </li>
+            ))}
+          </ol>
+        ))}
+      </div>
     </Card>
   );
 }

@@ -1,5 +1,5 @@
 import type { Dialogue, KeySentence, LearningItem } from '@/types/models';
-import { daySourceSentences, excludedDaySentences, includedDaySentences, originalCandidatesOf, userSentencesOf } from './daySeries';
+import { daySourceSentences, excludedDaySentences, includedDaySentences, isSubtitleNumbered, originalCandidatesOf, userSentencesOf } from './daySeries';
 
 /** 'dayuser:<영상>' 요청 기록에서 읽은 것 (appMeta 'aiTasks' — 기존 형식 그대로, 읽기만) */
 export interface DayUserRequestRecord {
@@ -21,7 +21,8 @@ const linksOf = (i: LearningItem) => [i.sentenceId, ...(i.occurrences ?? []).map
  *            기록이 없을 때는 자료가 사용자 문장에만 연결돼 있을 때. 애매하면 old_ai(아무것도 접지 않음).
  */
 export function dayViewOf(sentences: KeySentence[], items: LearningItem[], dialogues: Dialogue[], record: DayUserRequestRecord | null, excluded: ReadonlySet<string> = new Set()) {
-  const aiSentences = sentences.filter((s) => s.origin === 'ai_extracted');
+  // 예전 AI 문장(참고용으로 접어 두는 것) — 자막의 번호 문장은 Day 핵심 문장이므로 넣지 않는다
+  const aiSentences = sentences.filter((s) => s.origin === 'ai_extracted' && !isSubtitleNumbered(s));
   const mine = userSentencesOf(sentences);
   const mineIds = new Set(mine.map((s) => s.id));
   const aiIds = new Set(aiSentences.map((s) => s.id));
@@ -42,7 +43,10 @@ export function dayViewOf(sentences: KeySentence[], items: LearningItem[], dialo
     const used = new Set<string>();
     // 요청 문장은 영상 원문 후보 + 사용자 문장 중 빼지 않은 것에서 왔다 (뺀 문장은 건너뜀 —
     // 원문 후보를 빼고 같은 문장을 사용자가 넣었다면 사용자 문장에 연결). Day 자료가 생긴 뒤에는 빼기 상태를 바꿀 수 없어 요청 때와 같다
-    const pool = daySourceSentences(sentences).filter((s) => !excluded.has(s.id));
+    // 자료가 실제로 연결한 문장을 먼저 찾는다 (자료를 만든 뒤 자막 번호 문장처럼 같은 글자의 후보가 새로 보여도 번호가 기존 연결을 따르게)
+    const refSet = new Set(refs);
+    const source = daySourceSentences(sentences).filter((s) => !excluded.has(s.id));
+    const pool = [...source.filter((s) => refSet.has(s.id)), ...source.filter((s) => !refSet.has(s.id))];
     for (const x of record!.sentences) {
       const s = pool.find((m) => !used.has(m.id) && m.english === x.text);
       if (s) {
@@ -53,9 +57,13 @@ export function dayViewOf(sentences: KeySentence[], items: LearningItem[], dialo
   }
   // 기록이 없으면 Day 자료에 쓰는 문장(뺀 문장 제외)의 지금 순서
   if (!numbering.size) numbering = new Map(includedDaySentences(sentences, excluded).map((s, i) => [s.id, i + 1]));
+  // 기존 저장 자료의 문장 수 (새 Day 자료 재료 수와 다름): 요청 기록이 이 자료의 것이면 그때 보낸 문장 수,
+  // 아니면(예전 방식 자료 등) 자료가 실제로 연결한 문장 수. 자료가 없으면 null
+  const sentenceIds = new Set(sentences.map((s) => s.id));
+  const savedSentenceCount = !dlg ? null : fromRecord ? record!.sentences.length : new Set(refs.filter((id) => sentenceIds.has(id))).size;
   // 선정 취소 보호: 이 영상의 Chunk가 연결한 사용자 문장 (대화 원문 출처는 서비스가 직접 확인)
   const linkedIds = new Set(items.flatMap(linksOf).filter((id) => mineIds.has(id)));
-  return { mode, hasMaterial: !!dlg, aiSentences, userItems, oldItems: items.filter((i) => !userItemIds.has(i.id)), numbering, linkedIds, excludedSentences: excludedDaySentences(sentences, excluded), candidates: originalCandidatesOf(sentences) };
+  return { mode, hasMaterial: !!dlg, savedSentenceCount, aiSentences, userItems, oldItems: items.filter((i) => !userItemIds.has(i.id)), numbering, linkedIds, excludedSentences: excludedDaySentences(sentences, excluded), candidates: originalCandidatesOf(sentences) };
 }
 
 /** appMeta 'aiTasks'의 'dayuser:<영상>' 기록 → DayUserRequestRecord (형식이 다르면 null) */

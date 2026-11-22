@@ -1,6 +1,7 @@
 import { parseDayNumber } from '@/db/upgradeV2toV3';
-import type { DayAssignment, KeySentence, Video } from '@/types/models';
+import type { DayAssignment, KeySentence, Transcript, Video } from '@/types/models';
 import { normalizeExpressionKey } from '@/utils/text';
+import { extractNumberedSentences } from './numberedSentences';
 
 /**
  * Day 1~100 시리즈 판별 — 한 곳에서만 정한다 (저장하지 않고 매번 계산, DB 변경 없음)
@@ -10,8 +11,9 @@ import { normalizeExpressionKey } from '@/utils/text';
  * 3. 1~100이면 Day 영상, 그 밖(0, 101 이상, 형식 불일치)은 일반 영상
  *
  * Day 영상은 자동 AI 처리(자막 추출·AI 자막·자료 생성)를 하지 않는다.
- * 'Day 자료 만들기'를 눌렀을 때만 요청한다. 재료: 영상 원문 후보(예전에 AI가 자막에서 찾은 번호 문장, 기본 포함)
- * + 사용자가 직접 입력하거나 자막에서 고른 문장 − 사용자가 뺀 문장, 같은 문장은 한 번만.
+ * 'Day 자료 만들기'를 눌렀을 때만 요청한다. 재료: 영상 원문 번호 문장(기본 포함 — 예전에 AI가 자막에서 찾아 저장한 번호 문장,
+ * 그리고 저장된 자막의 "1. …" 번호 문장) + 사용자가 직접 입력하거나 자막에서 고른 문장 − 사용자가 뺀 문장, 같은 문장은 한 번만.
+ * 주요 표현(AI가 뽑은 Chunk·짧은 표현)은 Day 핵심 문장이 아니다 — 재료·개수에 넣지 않는다.
  */
 
 export const DAY_SERIES_MIN = 1;
@@ -108,6 +110,8 @@ export function includedDaySentences(sentences: KeySentence[], excluded: Readonl
   const seen = new Set<string>();
   return daySourceSentences(sentences).filter((s) => {
     if (excluded.has(s.id)) return false;
+    // 확인 필요 자막 번호 문장은 사용자가 확인하고 넣기 전까지 재료가 아니다 (요청·개수에서 빠짐)
+    if (s.numberReview) return false;
     const k = normalizeExpressionKey(s.english);
     if (k && seen.has(k)) return false;
     if (k) seen.add(k);
@@ -122,3 +126,84 @@ export function excludedDaySentences(sentences: KeySentence[], excluded: Readonl
 
 /** 화면·안내용 이름: 원문 후보는 '원문 후보 n번'(영상 번호), 사용자 문장은 카드 번호 'n번' */
 export const daySentenceLabel = (s: KeySentence) => (isOriginalCandidate(s) ? `원문 후보 ${s.aiNumber}번` : `${s.order}번`);
+
+// ─────────────────────────────────────────────
+// 자막 번호 문장 (AI 없이 저장된 자막에서 — numberedSentences.ts)
+// ─────────────────────────────────────────────
+
+/** 같은 영상·번호·문장이면 항상 같은 id (뺀 문장 기록이 저장 전후로 이어지게). 자막 글자가 바뀌면 다른 id */
+export function numberedSentenceId(videoId: string, number: number, text: string): string {
+  let h = 0x811c9dc5;
+  for (const ch of normalizeExpressionKey(text)) {
+    h ^= ch.codePointAt(0)!;
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `ks-num-${videoId}-${number}-${h.toString(16).padStart(8, '0')}`;
+}
+
+export const isSubtitleNumbered = (s: Pick<KeySentence, 'numberSource'>) => s.numberSource === 'transcript';
+
+/**
+ * 확인 필요 자막 번호 문장 중 사용자가 확인하고 Day 자료에 넣기로 한 문장 — appMeta 'dayReviewConfirmed' { [영상 id]: [문장 id, …] }
+ * (뺀 문장 기록 'dayExclusions'와 따로. 형식이 같아 parseDayExclusions·excludedSetOf로 읽는다)
+ */
+export const DAY_REVIEW_CONFIRMED_META_KEY = 'dayReviewConfirmed';
+
+/**
+ * 자막 번호 문장 중 아직 저장되지 않은 것 → 화면·재료 계산용 문장 객체 (DB에 쓰지 않음).
+ * 이미 저장된 영상 원문 문장(예전 AI 번호 문장 · 저장된 자막 번호 문장)과 번호나 문장이 같으면 저장된 쪽을 쓴다 (Day 11처럼 이미 있는 영상은 그대로).
+ * 실제 저장은 'Day 자료 만들기' 결과를 저장할 때 그 자료에 쓰인 문장만 (materializeSubtitleCandidates)
+ */
+export function subtitleCandidatesOf(
+  videoId: string,
+  stored: KeySentence[],
+  transcript: Pick<Transcript, 'segments' | 'rawText' | 'updatedAt'> | null | undefined,
+  /** 확인 필요 문장 중 사용자가 확인하고 넣기로 한 문장 id — 이 문장은 확인 필요가 아닌 보통 번호 문장처럼 재료가 된다 */
+  confirmed: ReadonlySet<string> = new Set(),
+): KeySentence[] {
+  if (!transcript) return [];
+  const { sentences } = extractNumberedSentences(transcript);
+  if (!sentences.length) return [];
+  const have = originalCandidatesOf(stored);
+  const numbers = new Set(have.map((s) => s.aiNumber));
+  const keys = new Set(have.map((s) => normalizeExpressionKey(s.english)));
+  const ids = new Set(stored.map((s) => s.id));
+  const at = transcript.updatedAt ?? '';
+  return sentences
+    .filter((x) => !numbers.has(x.number) && !keys.has(normalizeExpressionKey(x.text)))
+    .map((x) => {
+      const id = numberedSentenceId(videoId, x.number, x.text);
+      const review = x.needsReview ? (confirmed.has(id) ? { numberReviewConfirmed: true } : { numberReview: true }) : {};
+      return {
+        id, createdAt: at, updatedAt: at, videoId, order: 10_000 + x.number, english: x.text, korean: '', expressionIds: [],
+        situation: '', timestampSec: x.startSec, status: 'not_started' as const, correctCount: 0, wrongCount: 0, origin: 'ai_extracted' as const, aiNumber: x.number,
+        numberSource: 'transcript' as const, selected: false, ...review,
+      };
+    })
+    .filter((s) => !ids.has(s.id));
+}
+
+/** 저장된 문장 + 아직 저장되지 않은 자막 번호 문장 (Day 영상의 화면·재료 계산용 — 저장된 문장은 그대로) */
+export function withSubtitleCandidates(
+  videoId: string,
+  stored: KeySentence[],
+  transcript: Pick<Transcript, 'segments' | 'rawText' | 'updatedAt'> | null | undefined,
+  confirmed: ReadonlySet<string> = new Set(),
+): KeySentence[] {
+  const extra = subtitleCandidatesOf(videoId, stored, transcript, confirmed);
+  return extra.length ? [...stored, ...extra] : stored;
+}
+
+/**
+ * Day 자료 저장 때: 자료에 쓰인 자막 번호 문장 중 아직 DB에 없는 것을 새 핵심 문장 레코드로 (추가만, 기존 문장은 건드리지 않음).
+ * order는 이 영상의 기존 문장과 겹치지 않게 뒤에 붙인다
+ */
+export function materializeSubtitleCandidates(used: KeySentence[], existing: KeySentence[], now: string): KeySentence[] {
+  const ids = new Set(existing.map((s) => s.id));
+  let order = Math.max(0, ...existing.map((s) => s.order));
+  return used
+    .filter((s) => isSubtitleNumbered(s) && !ids.has(s.id))
+    .sort((a, b) => a.aiNumber! - b.aiNumber!)
+    // 확인 필요 표시는 화면 계산용이라 저장하지 않는다
+    .map(({ numberReview: _review, numberReviewConfirmed: _confirmed, ...s }) => ({ ...s, createdAt: now, updatedAt: now, order: ++order }));
+}

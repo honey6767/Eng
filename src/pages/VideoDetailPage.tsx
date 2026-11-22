@@ -2,8 +2,10 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { contentStore, extractionStore, repos } from '@/repositories';
 import { StudyContentPanel } from '@/components/content/StudyContentPanel';
-import { DayCandidatesCard, DayMaterialCard, VideoPrepStatus } from '@/components/prep/PrepStatus';
-import { daySeriesOf, includedDaySentences, userSentencesOf } from '@/services/days/daySeries';
+import { DayCandidatesCard, DayMaterialCard, DayNumberedHeldCard, VideoPrepStatus } from '@/components/prep/PrepStatus';
+import { daySeriesOf, includedDaySentences, userSentencesOf, withSubtitleCandidates } from '@/services/days/daySeries';
+import { currentTranscriptOf, extractNumberedSentences } from '@/services/days/numberedSentences';
+import { normalizeExpressionKey } from '@/utils/text';
 import { dayUserRecordOf, dayViewOf } from '@/services/days/dayView';
 import { useLiveData } from '@/hooks/useLiveData';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -48,7 +50,7 @@ export function VideoDetailPage() {
   const data = useLiveData(async () => {
     const video = await repos.videos.get(id);
     if (!video) return null;
-    const [transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, contentCtx, dayTask, dayExcluded] = await Promise.all([
+    const [transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, contentCtx, dayTask, dayExcluded, dayConfirmed] = await Promise.all([
       repos.transcripts.getByVideo(id),
       repos.expressionNotes.listByVideo(id),
       repos.keySentences.listByVideo(id),
@@ -62,14 +64,16 @@ export function VideoDetailPage() {
       contentStore.getTask(`dayuser:${id}`),
       // Day 자료에서 뺀 문장 (appMeta 'dayExclusions', 읽기만)
       contentStore.getDayExcluded(id),
+      // 확인 필요 자막 번호 문장 중 사용자가 확인하고 넣은 문장 (appMeta 'dayReviewConfirmed', 읽기만)
+      contentStore.getDayReviewConfirmed(id),
     ]);
-    return { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day: contentCtx?.day, dayRecord: dayUserRecordOf(dayTask), dayExcluded };
+    return { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day: contentCtx?.day, dayRecord: dayUserRecordOf(dayTask), dayExcluded, dayConfirmed };
   }, [id]);
 
   if (data === undefined) return <Loading />;
   if (data === null) return <NotFoundPage message="영상을 찾을 수 없어요." />;
 
-  const { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day, dayRecord, dayExcluded } = data;
+  const { video, transcript, notes, sentences, dialogues, composition, playlists, expressions, learningItems, day, dayRecord, dayExcluded, dayConfirmed } = data;
   // AI가 뽑은 핵심 표현 (B1-d로 자동 적용된 것) — 기존 표현 노트와 따로 보여 준다
   const aiItems = learningItems.filter((li) => li.origin === 'ai_extracted' && (li.kind === 'key' || li.kind === 'chunk'));
   // 직접 고른 핵심 문장(5개 선정 화면)과 AI 원문 문장은 따로 보여 준다
@@ -77,7 +81,11 @@ export function VideoDetailPage() {
   // Day 1~100 영상: 사용자 문장으로 만드는 Day 자료 (예전 AI 추출 문장은 참고로 접어 둠)
   const series = daySeriesOf(video, day);
   const isDay = !video.isSample && series.isDay;
-  const dayView = isDay ? dayViewOf(sentences, learningItems, dialogues, dayRecord, dayExcluded) : null;
+  // Day 재료 계산용 문장: 저장된 문장 + 자막의 번호 문장(아직 저장 전 — 화면에만, DB에 쓰지 않음)
+  const material = isDay ? withSubtitleCandidates(video.id, sentences, currentTranscriptOf(transcript ? [transcript] : []), dayConfirmed) : sentences;
+  const dayView = isDay ? dayViewOf(material, learningItems, dialogues, dayRecord, dayExcluded) : null;
+  // 자막 번호 목록이 모호해 자동으로 넣지 않은 경우의 안내 (읽기만)
+  const numberedHeld = isDay ? extractNumberedSentences(currentTranscriptOf(transcript ? [transcript] : [])) : null;
   const seekTo = (sec: number) => {
     setSeek({ sec, nonce: Date.now() });
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -212,18 +220,27 @@ export function VideoDetailPage() {
       )}
       {tab === 'sentences' && isDay && dayView && (
         <div className="mb-4 space-y-4" data-testid="day-video">
-          <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={sentences} hasMaterial={dayView.hasMaterial} excludedIds={dayExcluded} />
+          <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={material} hasMaterial={dayView.hasMaterial} excludedIds={dayExcluded} savedCount={dayView.savedSentenceCount} />
           {dayView.mode === 'old_ai' ? (
             // 예전 방식으로 이미 만든 Day 자료 — 그대로 보여 준다 (다시 만들거나 바꾸지 않음)
             <StudyContentPanel video={video} day={day} sentences={sentences} items={learningItems} expressions={expressions} dialogues={dialogues} onSeek={video.youtubeVideoId ? seekTo : undefined} />
           ) : (
             dayView.mode === 'user' && (
-              <StudyContentPanel video={video} day={day} sentences={sentences} items={dayView.userItems} expressions={expressions} dialogues={dialogues} numbering={dayView.numbering} onSeek={video.youtubeVideoId ? seekTo : undefined} />
+              <StudyContentPanel video={video} day={day} sentences={material} items={dayView.userItems} expressions={expressions} dialogues={dialogues} numbering={dayView.numbering} onSeek={video.youtubeVideoId ? seekTo : undefined} />
             )
           )}
-          {dayView.mode !== 'old_ai' && <DayCandidatesCard videoId={video.id} candidates={dayView.candidates} excludedIds={dayExcluded} hasMaterial={dayView.hasMaterial} />}
+          {dayView.mode !== 'old_ai' && (
+            <DayCandidatesCard
+              videoId={video.id}
+              candidates={dayView.candidates}
+              excludedIds={dayExcluded}
+              hasMaterial={dayView.hasMaterial}
+              materialTexts={dayView.hasMaterial ? new Set(material.filter((s) => dayView.numbering.has(s.id)).map((s) => normalizeExpressionKey(s.english))) : undefined}
+            />
+          )}
+          {dayView.mode !== 'old_ai' && numberedHeld && numberedHeld.held.length > 0 && <DayNumberedHeldCard lists={numberedHeld.held} reason={numberedHeld.heldReason} />}
           <section data-testid="day-sentences">
-            <KeySentenceManager video={video} transcript={transcript} sentences={manualSentences} dialogues={dialogues} expressions={expressions} onSeek={seekTo} day linkedIds={dayView.linkedIds} excludedIds={dayExcluded} hasMaterial={dayView.hasMaterial} dayIncludedCount={includedDaySentences(sentences, dayExcluded).length} />
+            <KeySentenceManager video={video} transcript={transcript} sentences={manualSentences} dialogues={dialogues} expressions={expressions} onSeek={seekTo} day linkedIds={dayView.linkedIds} excludedIds={dayExcluded} hasMaterial={dayView.hasMaterial} dayIncludedCount={includedDaySentences(material, dayExcluded).length} daySavedCount={dayView.savedSentenceCount} />
           </section>
           {dayView.mode !== 'old_ai' && dayView.aiSentences.length > 0 && (
             <details className="rounded-2xl border border-line p-3" data-testid="old-ai-sentences">
@@ -273,7 +290,7 @@ export function VideoDetailPage() {
       {tab === 'dialogues' && (
         <div className="space-y-4">
           {!video.isSample && !isDay && !dialogues.some((d) => d.generatedBy === 'ai' && d.kind === 'original') && <VideoPrepStatus videoId={video.id} />}
-          {isDay && dayView && !dayView.hasMaterial && <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={sentences} hasMaterial={false} excludedIds={dayExcluded} />}
+          {isDay && dayView && !dayView.hasMaterial && <DayMaterialCard videoId={video.id} dayNumber={series.dayNumber!} sentences={material} hasMaterial={false} excludedIds={dayExcluded} />}
           <DialogueList dialogues={dialogues} composition={composition} sentences={sentences} numbering={dayView?.mode === 'user' ? dayView.numbering : undefined} />
         </div>
       )}

@@ -8,7 +8,7 @@ import { checkPattern, fitPattern, parsePattern, templatePattern, type PatternIn
  *
  * - 핵심 Chunk: kind='core' (강사가 가르친 표현, 새 기준 자료)
  * - 추가 덩어리 표현: kind='chunk' 중 chunkRole='extra'(새 기준) 또는, 예전 기준 항목 중 핵심 Chunk의 활용형이 아닌 것
- * - 활용 사례: 예전 기준 항목 중 핵심 Chunk의 활용형(could seriously use, could use some rest 등) → 핵심 Chunk 아래로
+ * - 활용 사례: 예전 기준 항목 중 핵심 Chunk의 활용형(could seriously use, could use some quiet time 등) → 핵심 Chunk 아래로
  *
  * 예전 기준 자료만 있어 핵심 Chunk 기록이 없는 영상(예: Day 11 — could use some help, could seriously use …)은
  * 화면에서만 핵심 Chunk를 추론한다. 새 레코드를 만들지도, 기존 레코드를 고치지도 않는다.
@@ -150,7 +150,7 @@ export function rolesByItem(items: LearningItem[], exprById: Map<string, Express
 
 /** 추가 덩어리 표현을 학습용 기본형으로 보기 (저장된 기록은 바꾸지 않음) */
 export interface ExtraView {
-  /** 학습용 기본 Chunk (예: look tired, which car to buy) */
+  /** 학습용 기본 Chunk (예: look sleepy, which laptop to get) */
   base: string;
   /** 원문 문장에서 기본 Chunk 부분을 찾는 조각 (사이에 뺀 말이 있으면 나뉨) */
   parts: string[];
@@ -176,7 +176,7 @@ export function extraViewOf(item: LearningItem, e: Expression | undefined): Extr
     const surface = c.surface && c.surface.toLowerCase() !== text.toLowerCase() ? c.surface : null;
     v = { base: text, parts: c.parts ?? [text], surface, dropped: surface ? (droppedWords(surface, text) ?? []) : [], source: 'ai' };
   } else {
-    // 예전 자료: 저장된 표현(원문 형태)에서 정도만 강조하는 말을 뺀 기본형을 계산 (look super tired → look tired)
+    // 예전 자료: 저장된 표현(원문 형태)에서 정도만 강조하는 말을 뺀 기본형을 계산 (look super sleepy → look sleepy)
     const original = c?.surface ?? text;
     const d = deriveBase(original);
     v = d

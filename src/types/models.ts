@@ -224,6 +224,15 @@ export interface KeySentence extends BaseRecord {
   origin?: KeySentenceOrigin;
   /** AI 추출 문장 — 영상에 나온 번호 그대로 (order는 영상 안 정렬·중복 방지용) */
   aiNumber?: number;
+  /**
+   * 영상 번호 문장의 출처 — 'transcript': AI 없이 저장된 자막의 "1. …" 번호 문장에서 그대로 가져옴 (Day 1~100).
+   * 이 표시가 있는 문장도 origin 'ai_extracted' + aiNumber로 저장해 기존 '영상 원문 문장' 흐름(표시·번호·Day 재료)을 그대로 쓴다
+   */
+  numberSource?: 'transcript';
+  /** 화면 계산용(저장하지 않음): 자막 번호 문장이 끝맺음 없이 끊겨 다음 줄과 합칠지 확실하지 않음 — 사용자가 확인해야 함 */
+  numberReview?: boolean;
+  /** 화면 계산용(저장하지 않음): 확인 필요였던 자막 번호 문장을 사용자가 확인하고 Day 자료에 넣기로 함 (appMeta 'dayReviewConfirmed') */
+  numberReviewConfirmed?: boolean;
   /** 사용자가 '암기할 문장'으로 고름 */
   selected?: boolean;
   /** 이 문장을 만든 AI 요청 식별자 */

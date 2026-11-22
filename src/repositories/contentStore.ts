@@ -1,5 +1,6 @@
 import type { StudyDatabase } from '@/db/database';
-import { DAY_EXCLUSIONS_META_KEY, excludedSetOf, isOriginalCandidate, parseDayExclusions, type DayExclusions } from '@/services/days/daySeries';
+import { DAY_EXCLUSIONS_META_KEY, DAY_REVIEW_CONFIRMED_META_KEY, excludedSetOf, isOriginalCandidate, parseDayExclusions, subtitleCandidatesOf, type DayExclusions } from '@/services/days/daySeries';
+import { currentTranscriptOf } from '@/services/days/numberedSentences';
 import type { AiTaskRequest } from '@/types/aiApi';
 import type { DayAssignment, Dialogue, DialogueProgress, Expression, ExtractionDraft, ExtractionJob, KeySentence, LearningItem, ReviewState, Transcript, Video } from '@/types/models';
 import { hasContent, type ContentContext, type ContentPlan } from '@/services/content/contentService';
@@ -63,6 +64,8 @@ export interface PrepOverview {
   drafts: ExtractionDraft[];
   /** Day 자료에서 뺀 문장 (appMeta 'dayExclusions', 없으면 빈 값) */
   dayExclusions: DayExclusions;
+  /** 확인 필요 자막 번호 문장 중 사용자가 확인하고 넣기로 한 문장 (appMeta 'dayReviewConfirmed', 없으면 빈 값) */
+  dayReviewConfirmed: DayExclusions;
 }
 
 /** 뺀 문장 바꾸기 결과 — ok 말고는 아무것도 바꾸지 않음 */
@@ -123,6 +126,13 @@ export interface ContentStore {
    * 사용자 문장·영상 원문 후보만, 그 영상에 Day 자료(AI Day 대화문)가 아직 없을 때만. 요청 대기·진행 중 확인은 대기열이 한다
    */
   setDayExcluded(videoId: string, sentenceId: string, excluded: boolean): Promise<DayExclusionResult>;
+  /** 확인 필요 자막 번호 문장 중 사용자가 확인하고 넣기로 한 문장 id */
+  getDayReviewConfirmed(videoId: string): Promise<Set<string>>;
+  /**
+   * 확인 필요 자막 번호 문장을 확인하고 넣기 / 확인 취소 — appMeta 'dayReviewConfirmed' 기록만 바꾼다 (문장·뺀 문장·학습 기록은 그대로).
+   * 지금 자막에서 확인 필요인 문장만, 그 영상에 Day 자료가 아직 없을 때만
+   */
+  setDayReviewConfirmed(videoId: string, sentenceId: string, confirmed: boolean): Promise<DayExclusionResult>;
   applyPack(videoId: string, plan: (ctx: Omit<PackContext, 'content' | 'pack' | 'requestId' | 'now' | 'newId' | 'dayNumber'>) => PackPlan): Promise<PackPlan | null>;
   readDialogueStudy(dialogueId: string): Promise<{ dialogue: Dialogue; progress: DialogueProgress | undefined; sentences: KeySentence[] } | null>;
   /** 이 대화문의 암기 진도만 저장 */
@@ -212,12 +222,34 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         jobs: await db.extractionJobs.toArray(),
         drafts: await db.extractionDrafts.toArray(),
         dayExclusions: parseDayExclusions((await db.appMeta.get(DAY_EXCLUSIONS_META_KEY))?.value),
+        dayReviewConfirmed: parseDayExclusions((await db.appMeta.get(DAY_REVIEW_CONFIRMED_META_KEY))?.value),
       })),
     listDayAssignments: () => db.dayAssignments.toArray(),
     getDayExcluded: async (videoId) => excludedSetOf(parseDayExclusions((await db.appMeta.get(DAY_EXCLUSIONS_META_KEY))?.value), videoId),
+    getDayReviewConfirmed: async (videoId) => excludedSetOf(parseDayExclusions((await db.appMeta.get(DAY_REVIEW_CONFIRMED_META_KEY))?.value), videoId),
+    setDayReviewConfirmed: (videoId, sentenceId, confirmed) =>
+      db.transaction('rw', [db.appMeta, db.keySentences, db.dialogues, db.transcripts], async (): Promise<DayExclusionResult> => {
+        // 지금 자막에서 '확인 필요'인 자막 번호 문장만 (확인 기록 없이 계산 — 문장 레코드는 만들지 않는다)
+        const c = subtitleCandidatesOf(videoId, await db.keySentences.where('videoId').equals(videoId).toArray(), currentTranscriptOf(await db.transcripts.where('videoId').equals(videoId).toArray())).find((x) => x.id === sentenceId);
+        if (!c) return 'not_found';
+        if (!c.numberReview) return 'not_user_sentence';
+        if (hasDayDialogue(await db.dialogues.where('videoId').equals(videoId).toArray(), videoId)) return 'has_material';
+        const all = parseDayExclusions((await db.appMeta.get(DAY_REVIEW_CONFIRMED_META_KEY))?.value);
+        const ids = new Set(all[videoId] ?? []);
+        if (confirmed) ids.add(sentenceId);
+        else ids.delete(sentenceId);
+        const next = { ...all };
+        if (ids.size) next[videoId] = [...ids];
+        else delete next[videoId];
+        await db.appMeta.put({ key: DAY_REVIEW_CONFIRMED_META_KEY, value: next });
+        return 'ok';
+      }),
     setDayExcluded: (videoId, sentenceId, excluded) =>
-      db.transaction('rw', [db.appMeta, db.keySentences, db.dialogues], async (): Promise<DayExclusionResult> => {
-        const s = await db.keySentences.get(sentenceId);
+      db.transaction('rw', [db.appMeta, db.keySentences, db.dialogues, db.transcripts], async (): Promise<DayExclusionResult> => {
+        // 저장된 문장, 또는 아직 저장 전인 자막 번호 문장(같은 자막이면 같은 id) — 문장 자체는 만들거나 바꾸지 않고 뺀 문장 기록만 바꾼다
+        const s =
+          (await db.keySentences.get(sentenceId)) ??
+          subtitleCandidatesOf(videoId, await db.keySentences.where('videoId').equals(videoId).toArray(), currentTranscriptOf(await db.transcripts.where('videoId').equals(videoId).toArray())).find((x) => x.id === sentenceId);
         if (!s || s.videoId !== videoId) return 'not_found';
         // Day 자료 재료만: 사용자 문장 또는 영상 원문 후보(AI가 자막에서 찾은 번호 문장). 그 밖의 AI 문장은 거절
         if (s.origin === 'ai_extracted' && !isOriginalCandidate(s)) return 'not_user_sentence';
