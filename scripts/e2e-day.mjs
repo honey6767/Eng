@@ -80,7 +80,7 @@ const VIDEOS = [
   { id: 'd7', yt: 'daySeven007', title: '[Day 7] could use 배우기', transcript: TRANSCRIPT },
   { id: 'd12', yt: 'dayTwelve12', title: '[Day 12] 예전 자료 있음', transcript: ['1. I could use a hand.'] },
   { id: 'd30', yt: 'dayThirty30', title: '[Day 30] 문장 없음' },
-  { id: 'd31', yt: 'dayThirty31', title: '[Day 31] 길이 모름', durationSec: null },
+  { id: 'd31', yt: 'mocksolo031', title: '[Day 31] 길이 모름', durationSec: null },
   { id: 'd40', yt: 'dayForty040', title: '[Day 40] 너무 긴 문장' },
   { id: 'g150', yt: 'general0150', title: '[Day 150] 일반 영상', transcript: ['1. I could use a break.'] },
   { id: 'gtalk', yt: 'generalTalk', title: 'Small talk at work', transcript: ['1. That sounds like a plan.'] },
@@ -156,7 +156,7 @@ async function main() {
     await page.waitForTimeout(600);
     await seed(page);
     const before = await dumpDb(page);
-    const dayYt = new Set(['daySeven007', 'dayTwelve12', 'dayThirty30', 'dayThirty31', 'dayForty040']);
+    const dayYt = new Set(['daySeven007', 'dayTwelve12', 'dayThirty30', 'mocksolo031', 'dayForty040']);
     const generalCreates = () => new Set(sends.filter((s) => s.interactionId && !dayYt.has(s.videoId)).map((s) => s.interactionId)).size;
 
     // ── 1. 자동 준비: 일반 영상만 ──
@@ -168,9 +168,9 @@ async function main() {
     await page.waitForTimeout(3000);
     await waitFor(async () => !/문장 찾는 중/.test((await page.getByTestId('prep-day-counts').textContent()) ?? ''), 60, 1000);
     const daySends = sends.filter((s) => dayYt.has(s.videoId));
-    check('Day 1~100 자동 요청은 문장이 없는 Day 30의 "번호 문장 찾기"뿐 (자막 추출·대화문 0건, 길이 모르는 Day 31은 안 보냄)', daySends.length > 0 && daySends.every((s) => s.task === 'daysentences' && s.videoId === 'dayThirty30' && s.origin === 'auto'), JSON.stringify(daySends.map((s) => [s.task, s.videoId, s.origin])));
+    check('Day 1~100 자동 요청은 문장이 없는 Day 30·31의 "번호 문장 찾기"뿐 (자막 추출·대화문 0건)', ['dayThirty30', 'mocksolo031'].every((id) => daySends.some((s) => s.videoId === id)) && daySends.every((s) => s.task === 'daysentences' && ['dayThirty30', 'mocksolo031'].includes(s.videoId) && s.origin === 'auto'), JSON.stringify(daySends.map((s) => [s.task, s.videoId, s.origin])));
     const dayCounts = (await page.getByTestId('prep-day-counts').textContent()) ?? '';
-    check('자료 생성 화면: Day 1~100 별도 집계 (완료 1 · 문장 입력 전 1(Day 31) · 만들 수 있음 3(Day 7·30·40))', /완료 1/.test(dayCounts) && /문장 입력 전 1/.test(dayCounts) && /만들 수 있음 3/.test(dayCounts), dayCounts.split('문장이 없는')[0]);
+    check('자료 생성 화면: Day 1~100 별도 집계 (완료 1 · 문장 입력 전 0 · 만들 수 있음 4(Day 7·30·31·40))', /완료 1/.test(dayCounts) && /문장 입력 전 0/.test(dayCounts) && /만들 수 있음 4/.test(dayCounts), dayCounts.split('문장이 없는')[0]);
     check('자동 준비 집계는 일반 영상만', /일반 영상 · 완료 2 · 대기 0 · 실패 0/.test((await page.getByTestId('prep-counts').textContent()) ?? ''));
     await page.screenshot({ path: `${SHOTS}/day-01-prep.png`, fullPage: true });
 
@@ -184,7 +184,7 @@ async function main() {
     await filter.locator('[data-series="day"]').click();
     const dayList = await listTitles();
     check('Day 1~100 필터: Day 7·12·30·40만', ['[Day 7]', '[Day 12]', '[Day 30]'].every((t) => dayList.includes(t)) && !dayList.includes('[Day 150]') && !dayList.includes('Small talk'));
-    check('Day 배지·Day 자료 상태 표시 (완료 / 문장 입력 전)', dayList.includes('Day 자료 완료') && dayList.includes('문장 입력 전'));
+    check('Day 배지·Day 자료 상태 표시 (완료 / 찾은 문장 N개 · 만들기 전)', dayList.includes('Day 자료 완료') && dayList.includes('문장 5개 · 만들기 전'));
     await page.screenshot({ path: `${SHOTS}/day-02-list-day.png`, fullPage: true });
     await filter.locator('[data-series="general"]').click();
     const genList = await listTitles();
@@ -199,7 +199,8 @@ async function main() {
     await page.screenshot({ path: `${SHOTS}/day-02b-found.png`, fullPage: true });
     await page.goto(`${BASE}/videos/d31`);
     await page.getByTestId('day-material').waitFor();
-    check('Day 31(길이 모름): 문장 입력 전 · 찾기 요청 없음', (await page.getByTestId('day-material').getAttribute('data-state')) !== 'ready_to_make' && sends.filter((s) => s.videoId === 'dayThirty31').length === 0, (await page.getByTestId('day-material').getAttribute('data-state')) ?? '');
+    const yt31 = sends.find((s) => s.videoId === 'mocksolo031')?.body ?? {};
+    check('Day 31(길이 모름): 서버 공식 API로 길이를 알아내 저장한 뒤 찾음 → 만들기 전', (await page.getByTestId('day-material').getAttribute('data-state')) === 'ready_to_make' && yt31.durationSec > 0 && ((await dumpDb(page)).tables.videos.find((v) => v.id === 'd31')?.durationSec ?? 0) === yt31.durationSec, `${yt31.durationSec}`);
 
     // ── 3. Day 7: 영상 원문 후보 2개(기본 포함) + 사용자 문장 3개 → Day 자료 만들기 ──
     await page.goto(`${BASE}/videos/d7`);

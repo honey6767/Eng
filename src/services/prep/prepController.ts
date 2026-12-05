@@ -82,7 +82,7 @@ export function createPrepController(deps: PrepControllerDeps) {
   };
   const refresh = async () => {
     const [ov, state] = await Promise.all([deps.store.readPrepOverview(), deps.store.getPrep()]);
-    const rows = computeRows(ov, state);
+    const rows = computeRows(ov, state, { canLookupDuration: !!deps.lookupDuration });
     emit({ rows, summary: summarizeRows(rows), state });
     return { rows, state };
   };

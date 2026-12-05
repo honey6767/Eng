@@ -74,7 +74,7 @@ const seed = (page) =>
         req.onsuccess = () => {
           const db = req.result;
           const tx = db.transaction(['videos', 'dialogues', 'learningItems'], 'readwrite');
-          tx.objectStore('videos').add({ id: 'v1', createdAt: NOW, updatedAt: NOW, playlistId: null, youtubeVideoId: 'eNODHkrNuDA', title: '[Day 11] 필요해 I need 말고', url: null, thumbnailUrl: null, durationSec: null /* 길이 모름 → Gemini 번호 문장 찾기 안 함 (이 테스트는 AI 0회 확인) */, orderIndex: 0, randomOrderKey: 0, status: 'learning', completedAt: null, sources: [{ kind: 'manual', addedAt: NOW }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
+          tx.objectStore('videos').add({ id: 'v1', createdAt: NOW, updatedAt: NOW, playlistId: null, youtubeVideoId: 'eNODHkrNuDA', title: '[Day 11] 필요해 I need 말고', url: null, thumbnailUrl: null, durationSec: null /* 길이 모름 + 길이 조회 막음 → Gemini 번호 문장 찾기 안 함 (이 테스트는 AI 0회 확인) */, orderIndex: 0, randomOrderKey: 0, status: 'learning', completedAt: null, sources: [{ kind: 'manual', addedAt: NOW }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
           tx.objectStore('dialogues').add(DIALOGUE);
           ITEMS.forEach((i) => tx.objectStore('learningItems').add(i));
           tx.oncomplete = () => (db.close(), resolve(true));
@@ -115,6 +115,8 @@ async function gradeAndNext(page, testId) {
 async function newDevice(browser, device, errors, label) {
   const ctx = await browser.newContext({ ...devices[device] });
   await ctx.route(/^https:\/\/(i\.ytimg\.com|www\.youtube(-nocookie)?\.com)\//, (r) => r.fulfill({ status: 200, body: '' }));
+  // 길이를 모르는 Day 영상의 길이 조회를 막음 (번호 문장 찾기가 돌지 않게)
+  await ctx.route(/\/api\/youtube\/video\?id=(eNODHkrNuDA)/, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'proxy_unavailable', message: 'test' }) }));
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(`${label} pageerror: ${e.message}`));
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(`${label} console: ${m.text()}`));

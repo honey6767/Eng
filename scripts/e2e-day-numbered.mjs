@@ -178,6 +178,8 @@ async function main() {
   try {
     const ctx = await browser.newContext({ ...devices['iPhone 13'] });
     await ctx.route(/^https:\/\/(i\.ytimg\.com|www\.youtube(-nocookie)?\.com)\//, (r) => r.fulfill({ status: 200, body: '' }));
+    // 길이를 모르는 Day 영상의 길이 조회를 막음 (번호 문장 찾기가 돌지 않게)
+    await ctx.route(/\/api\/youtube\/video\?id=(dayFive0005|daySix00006)/, (r) => r.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ ok: false, code: 'proxy_unavailable', message: 'test' }) }));
     ctx.on('response', async (r) => {
       if (!r.url().endsWith('/api/ai/extract')) return;
       const b = JSON.parse(r.request().postData() || '{}');
@@ -301,10 +303,10 @@ async function main() {
     check('Day 8: 확인한 문장이 원문 그대로 요청·저장 (축약·변형 없음, 확인 표시는 저장 안 함)', same(sent8, ['I could use a break', 'We could use a hand.', 'They could use more time.']) && saved8?.english === 'I could use a break' && !('numberReview' in (saved8 ?? {})) && !('numberReviewConfirmed' in (saved8 ?? {})), JSON.stringify(sent8));
 
     // ── 4-3. [B] Day 5·6: 모호한 번호 목록은 자동으로 넣지 않고 후보로만 ──
-    // (영상 길이를 모르게 둬서 Gemini 번호 문장 찾기는 돌지 않음 — 그 동작은 e2e-day / daySentencesAi.test에서 확인)
+    // (영상 길이를 모르게 두고 길이 조회도 막아서 Gemini 번호 문장 찾기는 돌지 않음 — 그 동작은 e2e-day / daySentencesAi.test에서 확인)
     await page.goto(`${BASE}/videos/d5?tab=sentences`);
     const held5 = page.getByTestId('day-numbered-held');
-    check('Day 5: 번호 Chunk 목록만 → 자동으로 넣지 않음 (후보 안내, 원문 후보 카드 없음, 문장 입력 전)', (await visible(held5, 8000)) && (await held5.getAttribute('data-reason')) === 'not_sentences' && (await page.getByTestId('day-candidates').count()) === 0 && (await page.getByTestId('day-material').getAttribute('data-state')) === 'no_sentences');
+    check('Day 5: 번호 Chunk 목록만 → 자동으로 넣지 않음 (후보 안내, 원문 후보 카드 없음, 문장 입력 전)', (await visible(held5, 8000)) && (await held5.getAttribute('data-reason')) === 'not_sentences' && (await page.getByTestId('day-candidates').count()) === 0 && ['no_sentences', 'find_failed'].includes(await page.getByTestId('day-material').getAttribute('data-state')));
     await page.goto(`${BASE}/videos/d6?tab=sentences`);
     const held6 = page.getByTestId('day-numbered-held');
     check('Day 6: 문장처럼 보이는 목록 둘 → 자동으로 고르지 않음 (목록 2개 안내, 원문 후보 카드 없음)', (await visible(held6, 8000)) && (await held6.getAttribute('data-reason')) === 'multiple_lists' && (await held6.getByTestId('day-numbered-held-list').count()) === 2 && (await page.getByTestId('day-candidates').count()) === 0);

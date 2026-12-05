@@ -100,7 +100,7 @@ export interface DaySummary {
 const hasTranscript = (ov: PrepOverview, videoId: string) =>
   ov.transcripts.some((t) => t.videoId === videoId && t.status === 'success' && (t.segments.length > 0 || t.rawText.trim().length > 0));
 
-export function computeRows(ov: PrepOverview, st: PrepState): PrepRow[] {
+export function computeRows(ov: PrepOverview, st: PrepState, opts: { canLookupDuration?: boolean } = {}): PrepRow[] {
   const dayByVideo = new Map(ov.days.map((d) => [d.videoId, d.dayNumber]));
   const assignment = new Map(ov.days.map((d) => [d.videoId, d]));
   const manual = new Set(st.manual ?? []);
@@ -125,7 +125,7 @@ export function computeRows(ov: PrepOverview, st: PrepState): PrepRow[] {
       const rebuildActive = rebuilding && (requested || !!failure);
       const daySentences = includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length;
       // 문장이 하나도 없는 Day 영상(뺀 문장·확인 전 문장도 없음): Gemini가 영상에서 번호 문장을 찾는다 — 자동으로 대기열에 (실패·건너뜀은 다시 누를 때까지 그대로)
-      if (!done && material.length === 0 && !hasDaySentences(sentences) && v.durationSec) {
+      if (!done && material.length === 0 && !hasDaySentences(sentences) && (v.durationSec || opts.canLookupDuration)) {
         const found = saved && saved.stage === 'daysentences' ? saved : null;
         const retryingFind = st.retry.includes(v.id);
         rows.push({ video: v, dayNumber: series.dayNumber, stage: 'daysentences', status: found && !retryingFind ? found.status : 'queued', failure: found, inflight: false, series: 'day', daySentences: 0, hasMaterial: false, rebuild: false });
@@ -206,6 +206,8 @@ export interface PrepDeps {
   pollMs?: number;
   /** 자막 추출 조회 간격 (기본 10초) */
   extractPollMs?: number;
+  /** 길이를 모르는 영상의 길이를 우리 서버(공식 YouTube Data API)로 알아낸다 — 실패하면 null */
+  lookupDuration?: (youtubeVideoId: string) => Promise<number | null>;
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) =>
@@ -399,7 +401,15 @@ async function runDaySentences(video: Video, deps: PrepDeps, retry: boolean, onN
   const ctx = await deps.store.readVideo(video.id);
   if (!ctx) return { kind: 'fail', stage: 'daysentences', code: 'not_found', message: '영상을 찾지 못했어요.', httpStatus: null };
   if (hasDaySentences(ctx.sentences)) return { kind: 'ok' };
-  if (!video.youtubeVideoId || !video.durationSec) return { kind: 'fail', stage: 'daysentences', skip: true, code: 'no_duration', message: '영상 길이를 몰라 문장을 찾지 않았어요. 핵심 문장을 직접 넣어 주세요.', httpStatus: null };
+  if (video.youtubeVideoId && !video.durationSec && deps.lookupDuration) {
+    // 길이를 모르는 영상: 공식 API로 길이만 알아내 저장 (Gemini 사용량 계산·길이 상한 검사에 필요)
+    const sec = await deps.lookupDuration(video.youtubeVideoId).catch(() => null);
+    if (sec && sec > 0) {
+      await deps.store.fillVideoDuration(video.id, Math.round(sec), now().toISOString());
+      video = { ...video, durationSec: Math.round(sec) };
+    }
+  }
+  if (!video.youtubeVideoId || !video.durationSec) return { kind: 'fail', stage: 'daysentences', skip: true, code: 'no_duration', message: '영상 길이를 알 수 없어 문장을 찾지 않았어요. 인터넷·접근 코드를 확인한 뒤 ‘다시 찾기’를 누르거나, 핵심 문장을 직접 넣어 주세요.', httpStatus: null };
   const key = `daysentences:${video.id}`;
   const prev = await deps.store.getTask(key);
   const prevBody = prev?.body && prev.body.task === 'daysentences' ? prev.body : null;

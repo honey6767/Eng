@@ -171,6 +171,8 @@ export interface ContentStore {
    * 그 사이 이 영상에 Day 재료 문장(원문 후보·직접 넣은 문장)이 생겼으면 아무것도 쓰지 않고 'exists'
    */
   addDayVideoSentences(videoId: string, make: (existing: KeySentence[]) => KeySentence[] | null): Promise<'ok' | 'exists' | 'not_found'>;
+  /** 길이를 모르던 영상에 공식 API로 알아낸 길이만 채운다 (이미 있으면 그대로) */
+  fillVideoDuration(videoId: string, durationSec: number, now: string): Promise<void>;
 }
 
 export function createContentStore(db: StudyDatabase): ContentStore {
@@ -382,6 +384,11 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         const have = new Set(existing.map((s) => s.id));
         await db.keySentences.bulkAdd(rows.filter((r) => !have.has(r.id)));
         return 'ok' as const;
+      }),
+    fillVideoDuration: (videoId, durationSec, now) =>
+      db.transaction('rw', db.videos, async () => {
+        const v = await db.videos.get(videoId);
+        if (v && !v.durationSec) await db.videos.update(videoId, { durationSec, updatedAt: now });
       }),
   };
 }

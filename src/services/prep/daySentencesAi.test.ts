@@ -39,10 +39,10 @@ function server(caps: AiCaps = { ...DEFAULT_AI_CAPS, minGapMs: 0 }) {
   return { client, gemini, sent, ledger, onSend: (fn: (body: AiTaskRequest) => Promise<void>) => (before = fn) };
 }
 
-function device(db: StudyDatabase, client: AiClient) {
+function device(db: StudyDatabase, client: AiClient, extra: { lookupDuration?: (id: string) => Promise<number | null> } = {}) {
   return createPrepController({
     store: createContentStore(db), extraction: createExtractionStore(db), client, now: () => new Date(T), newId: uuid,
-    sleep: async () => {}, pollMs: 1, extractPollMs: 1, withLock: async (fn) => (await fn(), true),
+    sleep: async () => {}, pollMs: 1, extractPollMs: 1, withLock: async (fn) => (await fn(), true), ...extra,
   });
 }
 
@@ -123,6 +123,28 @@ describe('앱: 자동 대기열', () => {
     await device(db, client).resume();
     await pc.start();
     expect(gemini.createCalls).toHaveLength(1);
+  });
+
+  it('길이를 모르는 영상: 서버(공식 API)로 길이만 알아내 저장한 뒤 찾음 · 알아내지 못하면 건너뜀(다시 찾기 가능)', async () => {
+    const { db } = createTestRepos();
+    await seedVideo(db, 'd68', 'day68video1', '[Day 68] 길이 모름', null);
+    await seedVideo(db, 'd99', 'day99video1', '[Day 99] 길이 모름', null);
+    const { client, gemini, sent } = server();
+    const looked: string[] = [];
+    const pc = device(db, client, { lookupDuration: async (id) => (looked.push(id), id === 'day68video1' ? 512.4 : null) });
+    await pc.resume();
+    // 길이를 몰라도 찾기 대상으로 보임
+    expect(pc.getSnapshot().rows.filter((r) => r.stage === 'daysentences').map((r) => r.video.id).sort()).toEqual(['d68', 'd99']);
+    await pc.start();
+    expect(looked.sort()).toEqual(['day68video1', 'day99video1']);
+    expect((await db.videos.get('d68'))?.durationSec).toBe(512);
+    expect((await db.videos.get('d99'))?.durationSec).toBeNull();
+    expect(gemini.createCalls).toEqual(['daysentences:day68video1']);
+    expect(sent[0].body).toMatchObject({ durationSec: 512 });
+    expect(await db.keySentences.where('videoId').equals('d68').count()).toBe(5);
+    const r99 = pc.getSnapshot().rows.find((r) => r.video.id === 'd99');
+    expect(r99).toMatchObject({ stage: 'daysentences', status: 'skipped' });
+    expect(r99?.failure?.error.code).toBe('no_duration');
   });
 
   it('하루 자동 몫을 다 쓰면 자동 찾기는 멈추고, 사용자가 누른 영상(지금 먼저 찾기)은 계속', async () => {
