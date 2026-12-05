@@ -15,6 +15,8 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { BackupPanel } from '@/components/settings/BackupPanel';
+import { SyncPanel } from '@/components/settings/SyncPanel';
+import { syncEngine } from '@/services/sync';
 import { AccessCodePanel } from '@/components/access/AccessCodePanel';
 import { formatDateKo } from '@/utils/date';
 
@@ -208,6 +210,11 @@ function SettingsBody({
         <AccessCodePanel />
       </section>
 
+      <section id="sync" className="scroll-mt-20">
+        <SectionTitle>기기 간 동기화</SectionTitle>
+        <SyncPanel />
+      </section>
+
       <section id="backup">
         <SectionTitle>백업 · 복원</SectionTitle>
         <BackupPanel />
@@ -218,7 +225,7 @@ function SettingsBody({
         <Card className="flex flex-col gap-3 border-danger/30 p-4 sm:flex-row sm:items-center">
           <div className="flex-1 text-sm">
             <p className="font-semibold text-danger">모든 데이터 초기화</p>
-            <p className="text-muted">영상, 대화문, 표현, 학습 기록, 복습 일정 등 이 기기의 모든 데이터를 삭제합니다. 되돌릴 수 없습니다.</p>
+            <p className="text-muted">영상, 대화문, 표현, 학습 기록, 복습 일정 등 이 기기의 모든 데이터를 삭제합니다. 되돌릴 수 없습니다. 동기화를 켰다면 이 기기 동기화만 꺼지고 서버·다른 기기 기록은 그대로예요.</p>
           </div>
           <Button
             variant="danger"
@@ -233,6 +240,8 @@ function SettingsBody({
               });
               if (!ok) return;
               await run(async () => {
+                // 서버·다른 기기 기록은 지우지 않도록 먼저 이 기기 동기화를 끈다
+                await syncEngine.disconnect();
                 await repos.maintenance.clearAll();
                 // 초기화 후 샘플이 자동으로 다시 들어가지 않도록 초기화 기록은 남긴다
                 await repos.meta.set('initializedAt', new Date().toISOString());

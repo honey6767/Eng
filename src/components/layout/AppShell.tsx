@@ -3,6 +3,26 @@ import { useEffect } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { Toki } from '@/components/brand/Toki';
 import { MOBILE_TABS, MORE_PATHS, NAV_ITEMS, SECONDARY_NAV } from './navItems';
+import { Link } from 'react-router-dom';
+import { startAutoSync } from '@/services/sync';
+import { relativeSyncLabel, useSyncView } from '@/components/settings/SyncPanel';
+
+/** 사이드바 아래: 학습 기록이 어디에 저장되는지 */
+function SyncNote() {
+  const { meta, running } = useSyncView();
+  const on = !!meta?.joined && !meta.needsRejoin;
+  return (
+    <Link to="/settings#sync" className="mt-auto block rounded-2xl bg-canvas p-3 text-xs leading-relaxed text-muted hover:text-ink" data-testid="sync-note">
+      {on
+        ? meta.lastError
+          ? '동기화하지 못했어요 · 눌러서 확인'
+          : `학습 기록을 다른 기기와 동기화해요 · ${running ? '동기화 중…' : relativeSyncLabel(meta.lastSyncAt)}`
+        : meta?.needsRejoin
+          ? '동기화를 다시 연결해야 해요 · 눌러서 확인'
+          : '학습 기록은 이 기기의 브라우저에만 저장돼요 · 기기 간 동기화 켜기'}
+    </Link>
+  );
+}
 
 function Logo() {
   return (
@@ -27,6 +47,8 @@ export function AppShell() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [pathname]);
+  // 앱 준비가 끝난 뒤(이 화면이 보일 때) 자동 동기화 시작 — 켜지 않은 기기는 아무것도 보내지 않는다
+  useEffect(() => startAutoSync(), []);
 
   const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to));
 
@@ -56,7 +78,7 @@ export function AppShell() {
             </div>
           ))}
         </nav>
-        <p className="mt-auto rounded-2xl bg-canvas p-3 text-xs leading-relaxed text-muted">학습 기록은 이 기기의 브라우저에만 저장돼요.</p>
+        <SyncNote />
       </aside>
 
       <div className="min-w-0 flex-1">

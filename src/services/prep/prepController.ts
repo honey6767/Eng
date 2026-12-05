@@ -33,7 +33,21 @@ export interface PrepSnapshot {
 
 export interface PrepControllerDeps extends PrepDeps {
   withLock?: (fn: () => Promise<void>, signal?: AbortSignal) => Promise<boolean>;
+  /**
+   * 기기 간 동기화를 켠 경우: 영상 작업을 시작하기 전에 다른 기기 기록을 받아 오고 그 영상을 잡는다.
+   * false = 다른 기기가 지금 그 영상을 만드는 중 (잠시 뒤 다시 확인)
+   */
+  claimVideo?: (videoId: string) => Promise<boolean>;
+  releaseVideo?: (videoId: string) => Promise<void>;
 }
+
+/** 다른 기기가 만드는 중일 때 다시 확인할 간격 */
+const CLAIM_RETRY_MS = 30_000;
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
+  });
 
 const defaultLock = async (fn: () => Promise<void>, signal?: AbortSignal) => {
   const locks = (globalThis.navigator as Navigator | undefined)?.locks;
@@ -115,7 +129,27 @@ export function createPrepController(deps: PrepControllerDeps) {
       const since = now().toISOString();
       const retry = state.retry.includes(id);
       emit({ status: { kind: 'running', videoId: id, title: next.video.title, stage: next.stage, since } });
-      const out = await processVideo(next, deps, retry, (n) => emit({ status: { kind: 'running', videoId: id, title: next.video.title, stage: n.stage, since, note: n.note } }), signal, auto);
+      if (deps.claimVideo) {
+        // 다른 기기와 같은 영상을 동시에 만들지 않게 — 받아 온 기록으로 다시 확인한 뒤 시작
+        if (!(await deps.claimVideo(id))) {
+          emit({ status: { kind: 'running', videoId: id, title: next.video.title, stage: next.stage, since, note: '다른 기기에서 만드는 중이라 기다려요' } });
+          await sleep(CLAIM_RETRY_MS, signal);
+          continue;
+        }
+        const again = (await refresh()).rows.find((r) => r.video.id === id);
+        if (!again || again.status !== 'queued' || again.stage !== next.stage) {
+          await deps.releaseVideo?.(id);
+          continue;
+        }
+      }
+      const out = await (async () => {
+        try {
+          return await processVideo(next, deps, retry, (n) => emit({ status: { kind: 'running', videoId: id, title: next.video.title, stage: n.stage, since, note: n.note } }), signal, auto);
+        } finally {
+          // 결과를 먼저 올린 뒤 놓는다 (동기화를 켠 경우)
+          await deps.releaseVideo?.(id);
+        }
+      })();
       const iso = now().toISOString();
       if (out.kind === 'pause') {
         if (out.code === 'cancelled') return;

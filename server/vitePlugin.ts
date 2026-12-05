@@ -11,6 +11,8 @@ import { handleAiExtract, parseCaps, readUsage } from './ai/extractHandler.ts';
 import { memoryLedgerStore } from './ai/ledger.ts';
 import { createGeminiClient } from './ai/gemini.ts';
 import { createMockGemini } from './ai/mockGemini.ts';
+import { handleSync, memorySyncStore } from './sync/handler.ts';
+import { SYNC_BASE_PATH } from '../src/types/syncApi.ts';
 
 /** 사용량을 파일에 저장해 서버를 다시 켜도 오늘 사용량이 유지되게 한다 */
 function fileQuotaStore(path: string): QuotaStore {
@@ -63,12 +65,14 @@ export function youtubeProxyPlugin(): Plugin {
         : createGeminiClient({ apiKey: env.GEMINI_API_KEY?.trim() || null, model: env.GEMINI_MODEL, fetch });
     // 가짜 Gemini(테스트)에서는 요청 간격 대기를 기본으로 끈다 (AI_MIN_GAP_SEC로 켤 수 있음). 상한은 운영과 같음
     const aiCaps = parseCaps(env.AI_GEMINI_MOCK === '1' && env.AI_MIN_GAP_SEC === undefined ? { ...env, AI_MIN_GAP_SEC: '0' } : env);
-    const readBody = (req: Parameters<Connect.NextHandleFunction>[0]) =>
+    // 학습 기록 동기화 — 로컬에서는 메모리에 둔다 (서버를 끄면 사라짐). 배포에서는 Durable Object(SQLite)
+    const syncStore = memorySyncStore();
+    const readBody = (req: Parameters<Connect.NextHandleFunction>[0], max = 256 * 1024) =>
       new Promise<string>((resolve) => {
         let data = '';
         req.on('data', (c: Buffer) => {
           data += c;
-          if (data.length > 256 * 1024) req.destroy();
+          if (data.length > max) req.destroy();
         });
         req.on('end', () => resolve(data));
         req.on('error', () => resolve(''));
@@ -81,6 +85,31 @@ export function youtubeProxyPlugin(): Plugin {
     };
 
     return async (req, res, next) => {
+      const path = req.url?.split('?')[0] ?? '';
+      if (path.startsWith(`${SYNC_BASE_PATH}/`)) {
+        const route = path.slice(SYNC_BASE_PATH.length + 1);
+        const post = route === 'push' || route === 'lock' || route === 'reset';
+        if (!post && route !== 'state' && route !== 'pull') return sendJson(res, 404, { ok: false, code: 'not_found', message: '없는 경로예요.' });
+        if (req.method !== (post ? 'POST' : 'GET')) {
+          res.statusCode = 405;
+          res.end();
+          return;
+        }
+        if (accessCode != null) {
+          const access = await verifyAccess({ authorization: req.headers.authorization ?? null, secret: accessCode, clientKey: req.socket.remoteAddress ?? 'local', limiter });
+          if (!access.ok) return sendJson(res, access.status, { ok: false, code: access.code, message: access.message });
+        }
+        let body: unknown;
+        if (post) {
+          try {
+            body = JSON.parse(await readBody(req, 5 * 1024 * 1024));
+          } catch {
+            body = null;
+          }
+        }
+        const result = handleSync(route as 'state', { query: new URL(req.url!, 'http://localhost').searchParams, body }, { store: syncStore });
+        return sendJson(res, result.status, result.body);
+      }
       if (req.url?.split('?')[0] === AI_USAGE_PATH) {
         if (req.method !== 'POST') {
           res.statusCode = 405;
