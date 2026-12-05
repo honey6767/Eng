@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { contentStore, repos } from '@/repositories';
+import { contentStore, mistakeStore, repos } from '@/repositories';
+import type { MistakeItem } from '@/repositories/mistakeStore';
+import { lineTargets, targetAt, targetKey, toMistakeInput, wholeLineTarget, type MarkTarget } from '@/services/mistakes/practice';
 import { useLiveData } from '@/hooks/useLiveData';
 import { useToast } from '@/hooks/useToast';
 import { blankIndexes, blankPlanOf, DEFAULT_BLANK_LEVELS, normalizedRanks, tokensOf } from '@/services/prep/blanks';
@@ -15,7 +17,7 @@ import { useUseful } from '@/components/dialogue/UsefulPanel';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Button, LinkButton } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { NotFoundPage } from './NotFoundPage';
 
@@ -41,6 +43,8 @@ export function MemorizePage() {
   const [korean, setKorean] = useState(true);
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [revealAll, setRevealAll] = useState(false);
+  /** 이번 단계에서 '틀림' 표시한 표현 (키: 표현) — 표시하는 순간 보관함에 담고, 다시 누르면 되돌린다 */
+  const [marks, setMarks] = useState<Map<string, { id: string; previous: MistakeItem | null; label: string }>>(new Map());
 
   // 저장된 진도·빈칸 양으로 시작
   useEffect(() => {
@@ -55,11 +59,13 @@ export function MemorizePage() {
   useEffect(() => {
     setRevealed(new Set());
     setRevealAll(false);
+    setMarks(new Map());
   }, [step]);
 
   const plan = useMemo(() => (data ? blankPlanOf(data.dialogue) : null), [data]);
   // ✨ 유용한 회화 표현 — 1단계 표시용 (기존 대화문의 분석 결과는 빈칸 자료를 바꾸지 않음)
   const useful = useUseful(data?.dialogue);
+  const targetsByLine = useMemo(() => new Map((data?.dialogue.lines ?? []).map((l) => [l.id, lineTargets(data!.dialogue, l, useful.model)])), [data, useful.model]);
   if (data === undefined || step === null) return <Loading />;
   if (data === null || !plan) return <NotFoundPage message="대화문을 찾을 수 없어요." />;
   const { dialogue, progress } = data;
@@ -73,6 +79,26 @@ export function MemorizePage() {
     await log(rating, true);
     toast(rating === 'wrong' ? '오늘 한 번 더 복습해요. 다시 외운 뒤 평가해 주세요.' : `복습 완료 — 다음 복습: ${reviewDateLabel(next.nextReviewAt)}`);
   };
+  /** 틀림 표시 켜기·끄기 */
+  const toggleMark = async (lineId: string, target: MarkTarget) => {
+    const line = dialogue.lines.find((l) => l.id === lineId);
+    if (!line || step === null) return;
+    const key = targetKey(target);
+    const cur = marks.get(key);
+    const next = new Map(marks);
+    if (cur) {
+      next.delete(key);
+      setMarks(next);
+      await mistakeStore.revert(cur.id, cur.previous);
+      return;
+    }
+    const label = target.kind === 'line' ? '줄 전체' : target.text;
+    next.set(key, { id: '', previous: null, label });
+    setMarks(next);
+    const r = await mistakeStore.addWrong(toMistakeInput(dialogue, line, target), { step });
+    setMarks((m) => (m.has(key) ? new Map(m).set(key, { id: r.id, previous: r.previous, label }) : m));
+  };
+  const canMark = step >= 2;
   const numberOf = new Map(data.sentences.map((s) => [s.id, s.aiNumber ?? s.order]));
 
   const save = async (patch: Partial<DialogueProgress>) => {
@@ -188,6 +214,8 @@ export function MemorizePage() {
           {step === 3 && '핵심 Chunk에 더해 ✨ 유용한 회화 표현과 주요 단어가 빈칸이에요. 빈칸 양을 조절할 수 있어요.'}
           {step === 4 && '문장 대부분이 빈칸이에요. 한국어를 보고 영어로 말해 보세요.'}
           {step === 5 && '영어를 보지 않고 한국어만 보고 대화 전체를 말해 보세요. 줄을 누르면 영어가 보여요.'}
+          {step >= 2 && step <= 4 && ' 틀린 곳은 정답을 한 번 더 누르면 ✗ 표시되고 ‘틀린 표현 보관함’에 담겨요.'}
+          {step === 5 && ' 틀린 줄은 ‘✗ 이 줄 틀렸어요’, 틀린 표현은 그 단어를 누르면 보관함에 담겨요.'}
         </p>
       </Card>
 
@@ -232,6 +260,24 @@ export function MemorizePage() {
                               <span className="text-subtle">{firstLetter ? t.text[0] : ''}</span>
                             </button>
                           );
+                        if (canMark && blanks.has(t.index)) {
+                          const w = wpos[t.index];
+                          const target = targetAt(targetsByLine.get(line.id) ?? [], en, w.start, w.end);
+                          const marked = marks.has(targetKey(target)) || marks.has(targetKey(wholeLineTarget(line)));
+                          return (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => void toggleMark(line.id, target)}
+                              data-testid={marked ? 'marked-word' : 'markable-word'}
+                              aria-pressed={marked}
+                              aria-label={marked ? `${target.text} — 틀림 표시 취소` : `${target.text} — 틀렸으면 눌러서 표시`}
+                              className={`rounded px-px text-left align-baseline font-semibold ${marked ? 'bg-danger-soft text-danger underline decoration-wavy decoration-danger/70' : 'text-brand hover:bg-brand-soft'}`}
+                            >
+                              {t.text}
+                            </button>
+                          );
+                        }
                         return (
                           <span key={i} className={step === 1 && isChunk ? 'rounded bg-key px-0.5' : step === 1 && isExtra ? 'rounded bg-info-soft px-0.5' : blanks.has(t.index) ? 'font-semibold text-brand' : ''}>
                             {t.text}
@@ -241,12 +287,34 @@ export function MemorizePage() {
                     </p>
                   )}
                   {(korean || step === 5) && <p className="mt-1.5 text-[14.5px] leading-relaxed text-muted">{line.korean}</p>}
+                  {step >= 4 && (step === 4 || lineOpen) && (
+                    <button
+                      type="button"
+                      onClick={() => void toggleMark(line.id, wholeLineTarget(line))}
+                      data-testid="mark-line"
+                      aria-pressed={marks.has(targetKey(wholeLineTarget(line)))}
+                      className={`mt-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${marks.has(targetKey(wholeLineTarget(line))) ? 'bg-danger text-white' : 'border border-line text-subtle hover:text-danger'}`}
+                    >
+                      {marks.has(targetKey(wholeLineTarget(line))) ? '✗ 이 줄 틀림 (취소)' : '✗ 이 줄 틀렸어요'}
+                    </button>
+                  )}
                 </div>
               </li>
             );
           })}
         </ol>
       </Card>
+
+      {marks.size > 0 && (
+        <Card className="flex flex-wrap items-center gap-2 border-danger/30 bg-danger-soft/40 p-3.5 text-sm" data-testid="marked-summary">
+          <span className="font-bold text-danger">✗ 틀린 표현 {marks.size}개</span>
+          <span className="min-w-0 flex-1 truncate text-muted">{[...marks.values()].map((m) => m.label).join(' · ')}</span>
+          <span className="text-xs text-muted">보관함에 담았어요</span>
+          <LinkButton to="/mistakes" size="sm" variant="ghost" data-testid="open-mistakes">
+            보관함
+          </LinkButton>
+        </Card>
+      )}
 
       <Card className="flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="text-sm">
@@ -265,6 +333,25 @@ export function MemorizePage() {
           </Button>
         </div>
       </Card>
+
+      {(progress?.highestCompletedStep ?? 0) >= 5 ? (
+        <Card className="flex flex-wrap items-center gap-3 border-brand/40 bg-brand-soft/50 p-4" data-testid="finish-practice">
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold">🎯 마무리 · 실전 영작 5문제</p>
+            <p className="text-sm text-muted">이 대화문의 패턴으로 새 문장을 영어로 써 봐요. 틀렸던 표현이 먼저 나와요.</p>
+          </div>
+          <LinkButton to={`/practice?dialogue=${dialogue.id}`} data-testid="start-practice">
+            영작 시작
+          </LinkButton>
+        </Card>
+      ) : (
+        <p className="text-center text-sm text-muted">
+          5단계를 마치면 <b>실전 영작 5문제</b>로 마무리해요 ·{' '}
+          <LinkButton to={`/practice?dialogue=${dialogue.id}`} size="sm" variant="ghost" data-testid="start-practice-early">
+            미리 해 보기
+          </LinkButton>
+        </p>
+      )}
     </div>
   );
 }

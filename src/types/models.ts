@@ -468,7 +468,9 @@ export type StudyActivity =
   | 'expression_review'
   | 'sentence_review'
   | 'random_test'
-  | 'preview';
+  | 'preview'
+  /** 실전 영작 (대화문 마무리·보관함 복습) */
+  | 'composition';
 
 export interface StudyLog {
   id: string;

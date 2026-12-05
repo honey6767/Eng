@@ -3,6 +3,7 @@ import { createIndexedDbRepositories } from './indexeddb';
 import { createBackupStore, createSnapshotStore } from './backupStore';
 import { createExtractionStore } from './extractionStore';
 import { createContentStore } from './contentStore';
+import { createMistakeStore, readPracticeSources } from './mistakeStore';
 import type { Repositories } from './types';
 
 /**
@@ -22,3 +23,7 @@ export const extractionStore = createExtractionStore(db);
 
 /** 학습 콘텐츠(문장·Chunk)·통합 대화문 (추가 전용 쓰기 + 선택 표시) */
 export const contentStore = createContentStore(db);
+
+/** 틀린 표현 보관함 (appMeta 'mistakeBox' — 스키마 변경 없음) */
+export const mistakeStore = createMistakeStore(db);
+export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

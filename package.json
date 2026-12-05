@@ -30,7 +30,8 @@
     "e2e:oldapp": "node scripts/e2e-oldapp.mjs",
     "e2e:day": "node scripts/e2e-day.mjs",
     "e2e:daynum": "node scripts/e2e-day-numbered.mjs",
-    "e2e:dayrebuild": "node scripts/e2e-day-rebuild.mjs"
+    "e2e:dayrebuild": "node scripts/e2e-day-rebuild.mjs",
+    "e2e:sync": "node scripts/e2e-sync-practice.mjs"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8",

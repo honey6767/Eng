@@ -22,6 +22,8 @@ import { ExtractionPage } from '@/pages/ExtractionPage';
 import { DraftReviewPage } from '@/pages/DraftReviewPage';
 import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
+import { MistakesPage } from '@/pages/MistakesPage';
+import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
 import { prepController } from '@/services/prep';
 
@@ -71,6 +73,8 @@ export default function App() {
             <Route path="review" element={<ReviewPage />} />
             <Route path="expressions" element={<ExpressionsPage />} />
             <Route path="favorites" element={<FavoritesPage />} />
+            <Route path="mistakes" element={<MistakesPage />} />
+            <Route path="practice" element={<PracticePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="collection" element={<CollectionPage />} />
             <Route path="more" element={<MorePage />} />
