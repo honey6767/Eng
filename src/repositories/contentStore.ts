@@ -22,7 +22,7 @@ export const META_PREP = 'prepState';
 export interface PrepVideoState {
   status: 'failed' | 'skipped';
   /** dayuser: Day 1~100 영상의 Day 자료 (사용자 문장) */
-  stage: 'transcript' | 'pack' | 'daypack' | 'dayuser';
+  stage: 'transcript' | 'pack' | 'daypack' | 'dayuser' | 'daysentences';
   error: { code: string; message: string; httpStatus: number | null };
   attempts: number;
   updatedAt: string;
@@ -166,6 +166,11 @@ export interface ContentStore {
   putDialogueProgress(p: DialogueProgress): Promise<void>;
   /** 같은 id가 있으면 그대로 두고 false */
   addDialogue(d: Dialogue): Promise<boolean>;
+  /**
+   * Gemini가 영상에서 찾은 Day 번호 문장 추가 (한 트랜잭션, 추가만).
+   * 그 사이 이 영상에 Day 재료 문장(원문 후보·직접 넣은 문장)이 생겼으면 아무것도 쓰지 않고 'exists'
+   */
+  addDayVideoSentences(videoId: string, make: (existing: KeySentence[]) => KeySentence[] | null): Promise<'ok' | 'exists' | 'not_found'>;
 }
 
 export function createContentStore(db: StudyDatabase): ContentStore {
@@ -367,6 +372,16 @@ export function createContentStore(db: StudyDatabase): ContentStore {
         if (await db.dialogues.get(d.id)) return false;
         await db.dialogues.add(d);
         return true;
+      }),
+    addDayVideoSentences: (videoId, make) =>
+      db.transaction('rw', [db.videos, db.keySentences], async () => {
+        if (!(await db.videos.get(videoId))) return 'not_found' as const;
+        const existing = await db.keySentences.where('videoId').equals(videoId).toArray();
+        const rows = make(existing);
+        if (!rows) return 'exists' as const;
+        const have = new Set(existing.map((s) => s.id));
+        await db.keySentences.bulkAdd(rows.filter((r) => !have.has(r.id)));
+        return 'ok' as const;
       }),
   };
 }

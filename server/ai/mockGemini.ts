@@ -33,6 +33,16 @@ export function mockContentResult(r: AiContentRequest) {
   };
 }
 
+/** 가짜 Day 번호 문장 (영상에서 찾았다고 가정) — 'mockNoNum…'은 번호 문장 없음 */
+export function mockDaySentencesResult(videoId: string, durationSec: number) {
+  if (videoId.startsWith('mockNoNum')) return { sentences: [], notes: '번호를 붙여 가르친 문장이 없어요.' };
+  const texts = ['I could use a little break right now.', 'Sounds like a good idea.', "Let's figure out what to do.", "I'm running late, sorry!", 'No big deal, take your time.'];
+  return {
+    sentences: texts.map((text, i) => ({ number: i + 1, text, meaningKo: `(뜻) ${text}`, timestampSec: Math.min(durationSec, 30 + i * 20) })),
+    notes: '',
+  };
+}
+
 /** 가짜 기본형 규칙: 'look super tired' → 기본 Chunk 'look tired' (정도만 강조하는 말 제거) + 바꿔 쓰기 틀 */
 function mockBaseExtras(sentence: string) {
   const m = /\b(look|looks|feel|feels|seem|seems|sound|sounds)\s+(super|really|so|very)\s+([a-z]+)/i.exec(sentence);
@@ -190,6 +200,15 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
     createCalls,
     getCalls,
     async create(input) {
+      if (input.task === 'daysentences') {
+        // 'mockNoNum…' → 번호 문장 없음, 'mockFail…' → 처리 후 실패, 'mockBad…' → 거부, 그 밖 → 번호 문장 5개
+        createCalls.push(`daysentences:${input.videoId}`);
+        if (input.videoId.startsWith('mockBad')) return { kind: 'rejected', httpStatus: 400, reason: 'invalid', message: '영상을 처리할 수 없어요(비공개 등).' };
+        const id = `mock-interaction-${++seq}-daysentences`;
+        if (input.videoId.startsWith('mockFail')) jobs.set(id, { videoId: 'mockFail', durationSec: 0, polls: 0 });
+        else jobs.set(id, { videoId: 'daysentences', durationSec: 0, polls: 0, text: JSON.stringify(mockDaySentencesResult(input.videoId, input.durationSec)) });
+        return { kind: 'created', interactionId: id, status: 'in_progress' };
+      }
       if (input.task === 'phrases') {
         // '[실패]'가 든 줄이 있으면 처리 후 실패 (실패 기록 확인용)
         createCalls.push(`phrases:${input.dialogueId}`);

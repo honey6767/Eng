@@ -80,6 +80,7 @@ const VIDEOS = [
   { id: 'd7', yt: 'daySeven007', title: '[Day 7] could use 배우기', transcript: TRANSCRIPT },
   { id: 'd12', yt: 'dayTwelve12', title: '[Day 12] 예전 자료 있음', transcript: ['1. I could use a hand.'] },
   { id: 'd30', yt: 'dayThirty30', title: '[Day 30] 문장 없음' },
+  { id: 'd31', yt: 'dayThirty31', title: '[Day 31] 길이 모름', durationSec: null },
   { id: 'd40', yt: 'dayForty040', title: '[Day 40] 너무 긴 문장' },
   { id: 'g150', yt: 'general0150', title: '[Day 150] 일반 영상', transcript: ['1. I could use a break.'] },
   { id: 'gtalk', yt: 'generalTalk', title: 'Small talk at work', transcript: ['1. That sounds like a plan.'] },
@@ -94,7 +95,7 @@ const seed = (page) =>
           const db = req.result;
           const tx = db.transaction(['videos', 'transcripts', 'keySentences', 'expressions', 'learningItems', 'dialogues', 'dialogueProgress', 'reviewStates'], 'readwrite');
           videos.forEach((v, i) => {
-            tx.objectStore('videos').add({ id: v.id, createdAt: now, updatedAt: now, playlistId: null, youtubeVideoId: v.yt, title: v.title, url: null, thumbnailUrl: null, durationSec: 300, orderIndex: i, randomOrderKey: i / 10, status: 'new', completedAt: null, sources: [{ kind: 'manual', addedAt: now }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
+            tx.objectStore('videos').add({ id: v.id, createdAt: now, updatedAt: now, playlistId: null, youtubeVideoId: v.yt, title: v.title, url: null, thumbnailUrl: null, durationSec: v.durationSec === undefined ? 300 : v.durationSec, orderIndex: i, randomOrderKey: i / 10, status: 'new', completedAt: null, sources: [{ kind: 'manual', addedAt: now }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
             if (v.transcript) tx.objectStore('transcripts').add({ id: `tr-${v.id}`, createdAt: now, updatedAt: now, videoId: v.id, source: 'manual_paste', status: 'success', rawText: v.transcript.join('\n'), segments: v.transcript.map((text, j) => ({ startSec: j * 10, endSec: j * 10 + 9, text })), format: 'timestamped' });
           });
           const ks = (id, videoId, order, english, origin, extra = {}) => ({ id, createdAt: now, updatedAt: now, videoId, order, english, korean: `${english} (뜻)`, expressionIds: [], situation: '', timestampSec: null, status: 'not_started', correctCount: 0, wrongCount: 0, origin, ...extra });
@@ -155,7 +156,7 @@ async function main() {
     await page.waitForTimeout(600);
     await seed(page);
     const before = await dumpDb(page);
-    const dayYt = new Set(['daySeven007', 'dayTwelve12', 'dayThirty30', 'dayForty040']);
+    const dayYt = new Set(['daySeven007', 'dayTwelve12', 'dayThirty30', 'dayThirty31', 'dayForty040']);
     const generalCreates = () => new Set(sends.filter((s) => s.interactionId && !dayYt.has(s.videoId)).map((s) => s.interactionId)).size;
 
     // ── 1. 자동 준비: 일반 영상만 ──
@@ -165,9 +166,11 @@ async function main() {
     check('기존 영상 자료 만들기 시작 → 일반 영상 2개(Day 150 포함) 완료', allDone, (await page.getByTestId('prep-counts').textContent()) ?? '');
     await page.reload(); // 앱 다시 열기
     await page.waitForTimeout(3000);
-    check('Day 1~100 영상은 자동 요청 0건 (자막·자료 모두)', sends.filter((s) => dayYt.has(s.videoId)).length === 0, `일반 생성 ${generalCreates()}건`);
+    await waitFor(async () => !/문장 찾는 중/.test((await page.getByTestId('prep-day-counts').textContent()) ?? ''), 60, 1000);
+    const daySends = sends.filter((s) => dayYt.has(s.videoId));
+    check('Day 1~100 자동 요청은 문장이 없는 Day 30의 "번호 문장 찾기"뿐 (자막 추출·대화문 0건, 길이 모르는 Day 31은 안 보냄)', daySends.length > 0 && daySends.every((s) => s.task === 'daysentences' && s.videoId === 'dayThirty30' && s.origin === 'auto'), JSON.stringify(daySends.map((s) => [s.task, s.videoId, s.origin])));
     const dayCounts = (await page.getByTestId('prep-day-counts').textContent()) ?? '';
-    check('자료 생성 화면: Day 1~100 별도 집계 (완료 1 · 문장 입력 전 1 — Day 7은 영상 원문 후보가 있어 만들 수 있음)', /완료 1/.test(dayCounts) && /문장 입력 전 1/.test(dayCounts) && /만들 수 있음 2/.test(dayCounts), dayCounts.split('Day 영상은')[0]);
+    check('자료 생성 화면: Day 1~100 별도 집계 (완료 1 · 문장 입력 전 1(Day 31) · 만들 수 있음 3(Day 7·30·40))', /완료 1/.test(dayCounts) && /문장 입력 전 1/.test(dayCounts) && /만들 수 있음 3/.test(dayCounts), dayCounts.split('문장이 없는')[0]);
     check('자동 준비 집계는 일반 영상만', /일반 영상 · 완료 2 · 대기 0 · 실패 0/.test((await page.getByTestId('prep-counts').textContent()) ?? ''));
     await page.screenshot({ path: `${SHOTS}/day-01-prep.png`, fullPage: true });
 
@@ -186,6 +189,17 @@ async function main() {
     await filter.locator('[data-series="general"]').click();
     const genList = await listTitles();
     check('일반 영상 필터: Day 150·Small talk만', genList.includes('[Day 150]') && genList.includes('Small talk') && !genList.includes('[Day 7]'));
+
+    // ── 2-1. Day 30: Gemini가 영상에서 찾은 번호 문장 (확인 필요 · 기본 포함) / Day 31: 길이를 몰라 문장 입력 전 ──
+    await page.goto(`${BASE}/videos/d30`);
+    await page.getByTestId('day-material').waitFor();
+    const c30 = page.getByTestId('day-candidates');
+    check('Day 30: "영상 원문 후보 (Gemini가 영상에서 찾음 · 확인 필요)" 5개 · 만들기 전', (await visible(c30)) && /Gemini가 영상에서 찾음 · 확인 필요/.test((await c30.textContent()) ?? '') && (await c30.getByTestId('day-candidate').count()) === 5 && (await page.getByTestId('day-material').getAttribute('data-state')) === 'ready_to_make');
+    check('Day 30: 대화문은 자동으로 만들지 않음 (daypack 0건)', sends.filter((s) => s.videoId === 'dayThirty30' && s.task !== 'daysentences').length === 0);
+    await page.screenshot({ path: `${SHOTS}/day-02b-found.png`, fullPage: true });
+    await page.goto(`${BASE}/videos/d31`);
+    await page.getByTestId('day-material').waitFor();
+    check('Day 31(길이 모름): 문장 입력 전 · 찾기 요청 없음', (await page.getByTestId('day-material').getAttribute('data-state')) !== 'ready_to_make' && sends.filter((s) => s.videoId === 'dayThirty31').length === 0, (await page.getByTestId('day-material').getAttribute('data-state')) ?? '');
 
     // ── 3. Day 7: 영상 원문 후보 2개(기본 포함) + 사용자 문장 3개 → Day 자료 만들기 ──
     await page.goto(`${BASE}/videos/d7`);
@@ -226,8 +240,7 @@ async function main() {
     }
     check('핵심 문장 5/20 (원문 후보 2 + 직접 넣은 3, Day는 최대 20개)', (await page.getByTestId('day-sentence-count').textContent())?.trim() === '핵심 문장 5/20' && /영상 번호 문장 2개 \+ 직접 넣은 문장 3개/.test((await page.getByTestId('day-material-breakdown').textContent()) ?? ''));
     check('상태 "만들기 전" + 버튼 활성', (await card.getAttribute('data-state')) === 'ready_to_make' && !(await page.getByTestId('day-make').isDisabled()));
-    const sentBefore = sends.length;
-    check('문장을 넣기만 해서는 AI 요청 없음', sends.length === sentBefore && sends.filter((s) => dayYt.has(s.videoId)).length === 0);
+    check('문장을 넣기만 해서는 AI 요청 없음 (Day 7 요청 0건)', sends.filter((s) => s.videoId === 'daySeven007').length === 0);
     await page.getByTestId('day-make').click();
     const made = await waitFor(async () => (await card.getAttribute('data-state')) === 'done', 120, 1000);
     check('Day 자료 만들기 → 완료', made);

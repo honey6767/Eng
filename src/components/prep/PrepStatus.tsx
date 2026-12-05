@@ -6,7 +6,7 @@ import type { AiUsageResponse } from '@/types/aiApi';
 import type { PrepSnapshot } from '@/services/prep/prepController';
 import type { PrepRow, PrepStage } from '@/services/prep/prepRunner';
 import type { KeySentence } from '@/types/models';
-import { daySentenceLabel, daySentenceProblem, DAY_SENTENCE_MAX, excludedDaySentences, includedDaySentences, isOriginalCandidate, isSubtitleNumbered } from '@/services/days/daySeries';
+import { daySentenceLabel, daySentenceProblem, DAY_SENTENCE_MAX, excludedDaySentences, includedDaySentences, isOriginalCandidate, isSubtitleNumbered, isVideoNumbered } from '@/services/days/daySeries';
 import { normalizeExpressionKey } from '@/utils/text';
 import { useToast } from '@/hooks/useToast';
 import { useConfirm } from '@/hooks/useConfirm';
@@ -59,7 +59,7 @@ export function usePrep(): PrepSnapshot {
   return snap;
 }
 
-export const STAGE_LABEL: Record<PrepStage, string> = { transcript: '자막', pack: '문장·Chunk·대화문', daypack: '공통 Chunk·대화문', dayuser: 'Day 자료', done: '완료' };
+export const STAGE_LABEL: Record<PrepStage, string> = { transcript: '자막', pack: '문장·Chunk·대화문', daypack: '공통 Chunk·대화문', dayuser: 'Day 자료', daysentences: 'Day 번호 문장 찾기', done: '완료' };
 
 const elapsed = (since: string) => {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 1000));
@@ -124,11 +124,15 @@ export function PrepStatusCard({ full = false }: { full?: boolean }) {
       </p>
       {s.day.total > 0 && (
         <p className="text-sm text-muted" data-testid="prep-day-counts">
-          Day 1~100 · 완료 {s.day.done} · 문장 입력 전 {s.day.noSentences}
+          Day 1~100 · 완료 {s.day.done}
+          {s.day.finding > 0 && ` · 문장 찾는 중 ${s.day.finding}`}
+          {` · 문장 입력 전 ${s.day.noSentences}`}
           {s.day.canMake > 0 && ` · 만들 수 있음 ${s.day.canMake}`}
           {s.day.queued > 0 && ` · 만드는 중 ${s.day.queued}`}
           {s.day.failed > 0 && ` · 실패 ${s.day.failed}`}
-          <span className="block text-xs text-subtle">Day 영상은 자동으로 만들지 않아요. 영상 화면에서 핵심 문장을 넣고 ‘Day 자료 만들기’를 누르면 만들어요.</span>
+          <span className="block text-xs text-subtle">
+            문장이 없는 Day 영상은 Gemini가 영상을 보고 번호 문장을 자동으로 찾아요 (하루 자동 몫 안에서 차례대로). 대화문은 찾은 문장을 확인한 뒤 영상 화면의 ‘Day 자료 만들기’로 만들어요.
+          </span>
         </p>
       )}
       <StatusLine snap={snap} />
@@ -257,6 +261,11 @@ export function VideoPrepStatus({ videoId }: { videoId: string }) {
 }
 
 function PrepBadgeView({ row }: { row: PrepRow }) {
+  if (row.series === 'day' && row.stage === 'daysentences') {
+    if (row.status === 'queued') return <Badge tone="info">문장 찾기 대기</Badge>;
+    if (row.status === 'skipped') return <Badge>번호 문장 못 찾음</Badge>;
+    return <Badge tone="danger">문장 찾기 실패</Badge>;
+  }
   if (row.series === 'day') {
     switch (row.status) {
       case 'ready':
@@ -329,6 +338,7 @@ export function DayMaterialCard({
   const failure = !done && row?.status === 'failed' ? row.failure : null;
   const remain = usage ? Math.max(0, usage.dailyRequests - usage.requests) : null;
   const state = done ? '완료' : running ? '만드는 중' : queued ? '대기 중' : failure ? '실패' : mine.length ? '만들기 전' : '문장 입력 전';
+  if (!done && row?.stage === 'daysentences') return <DayFindCard videoId={videoId} dayNumber={dayNumber} remain={remain} />;
   return (
     <Card className="p-4" data-testid="day-material" data-state={done ? 'done' : running || queued ? 'queued' : failure ? 'failed' : mine.length ? 'ready_to_make' : 'no_sentences'}>
       <div className="flex flex-wrap items-center gap-2">
@@ -407,6 +417,48 @@ export function DayMaterialCard({
               </li>
             ))}
           </ul>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+/**
+ * 문장이 없는 Day 영상 — Gemini가 영상을 보고 번호 문장을 찾는다 (자동 대기열, '지금 찾기'로 먼저).
+ * 찾은 문장은 '영상 원문 후보'로 저장되고, 확인한 뒤 'Day 자료 만들기'로 대화문을 만든다
+ */
+function DayFindCard({ videoId, dayNumber, remain }: { videoId: string; dayNumber: number; remain: number | null }) {
+  const snap = usePrep();
+  const row = snap.rows.find((r) => r.video.id === videoId);
+  const running = snap.status.kind === 'running' && snap.status.videoId === videoId;
+  const manual = (snap.state?.manual ?? []).includes(videoId);
+  const failure = row && (row.status === 'failed' || row.status === 'skipped') ? row.failure : null;
+  const state = running ? '찾는 중' : failure ? (row?.status === 'skipped' ? '못 찾음' : '실패') : manual ? '먼저 찾기 대기' : '자동 찾기 대기';
+  return (
+    <Card className="p-4" data-testid="day-material" data-state={running ? 'finding' : failure ? 'find_failed' : 'find_queued'}>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="font-bold">Day 자료</p>
+        <Badge tone="brand">Day {dayNumber}</Badge>
+        <span data-testid="day-material-state">
+          <Badge tone={failure ? 'danger' : 'info'}>번호 문장 {state}</Badge>
+        </span>
+      </div>
+      <p className="mt-1 text-sm text-muted">
+        이 영상에는 아직 핵심 문장이 없어요. Gemini가 영상을 보고 번호와 함께 가르친 영어 문장을 찾아 ‘영상 원문 후보’로 넣어 줘요 (대화문은 만들지 않아요). 찾은 문장을 확인한 뒤 ‘Day 자료 만들기’를 누르면 대화문을 만들어요. 핵심 문장 탭에서 직접 넣어도 돼요.
+      </p>
+      {running && snap.status.kind === 'running' && snap.status.note && <p className="mt-1 text-xs text-subtle">{snap.status.note}</p>}
+      {failure && (
+        <p className="mt-1 text-sm text-danger" data-testid="day-material-error">
+          {failure.error.httpStatus ? `HTTP ${failure.error.httpStatus} · ` : ''}
+          {failure.error.code} — <span className="text-muted">{failure.error.message}</span>
+        </p>
+      )}
+      {!running && (failure || !manual) && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => void prepController.makeDay(videoId)} data-testid="day-find">
+            {failure ? '다시 찾기' : '지금 먼저 찾기'}
+          </Button>
+          <span className="text-xs text-subtle">AI 요청 1회{remain !== null ? ` · 오늘 남은 요청 ${remain}회` : ''}{failure ? '' : ' · 누르지 않아도 차례가 되면 자동으로 찾아요'}</span>
         </div>
       )}
     </Card>
@@ -584,11 +636,12 @@ export function DayCandidatesCard({
   // 포함 = 뺀 문장도 아니고, 확인 필요(확인 전)도 아님
   const used = candidates.filter((c) => !excludedIds.has(c.id) && !c.numberReview).length;
   const fromSubtitle = candidates.every((c) => isSubtitleNumbered(c));
+  const fromVideo = candidates.every((c) => isVideoNumbered(c));
   const missing = materialTexts ? candidates.filter((c) => !materialTexts.has(normalizeExpressionKey(c.english))).length : 0;
   return (
     <Card className="p-4" data-testid="day-candidates">
       <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-bold">{fromSubtitle ? '영상 번호 문장 (자막에서 그대로 가져옴)' : '영상 원문 후보 (AI가 자막에서 찾음 · 확인 필요)'}</h3>
+        <h3 className="font-bold">{fromSubtitle ? '영상 번호 문장 (자막에서 그대로 가져옴)' : fromVideo ? '영상 원문 후보 (Gemini가 영상에서 찾음 · 확인 필요)' : '영상 원문 후보 (AI가 자막에서 찾음 · 확인 필요)'}</h3>
         <span className="ml-auto text-xs text-muted" data-testid="day-candidates-count">
           {candidates.length}개 중 {used}개 포함
         </span>
@@ -596,7 +649,9 @@ export function DayCandidatesCard({
       <p className="mt-1 text-sm text-muted">
         {fromSubtitle
           ? '저장된 자막에서 번호가 붙은 문장 전체를 그대로 가져왔어요 (AI가 만들거나 고치지 않음). 자막이 틀렸을 수 있으니 확인해 주세요. '
-          : '예전에 AI가 자막에서 찾은 번호 문장이에요. 실제 영상 원문과 다를 수 있으니 확인해 주세요. '}
+          : fromVideo
+            ? 'Gemini가 영상을 보고 번호와 함께 나온 문장을 찾았어요. 잘못 보거나 들었을 수 있으니 영상과 비교해 확인해 주세요. '
+            : '예전에 AI가 자막에서 찾은 번호 문장이에요. 실제 영상 원문과 다를 수 있으니 확인해 주세요. '}
         기본으로 Day 자료에 포함되고, 틀리거나 원하지 않는 문장은 ‘Day 자료에서 빼기’를 눌러 주세요 (문장은 고치거나 지우지 않아요). 주요 표현의 짧은 표현(Chunk)은 핵심 문장에 넣지 않아요.
       </p>
       {candidates.some((c) => c.numberReview) && (
@@ -625,7 +680,7 @@ export function DayCandidatesCard({
                     </p>
                   )}
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                    <Badge tone="info">{isSubtitleNumbered(c) ? '자막 번호 문장' : '영상 원문 후보'}</Badge>
+                    <Badge tone="info">{isSubtitleNumbered(c) ? '자막 번호 문장' : isVideoNumbered(c) ? 'Gemini가 영상에서 찾음' : '영상 원문 후보'}</Badge>
                     {excluded && <Badge tone="warn">Day 자료에서 뺌</Badge>}
                     {c.numberReview && (
                       <span data-testid="day-candidate-review">

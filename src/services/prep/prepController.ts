@@ -274,6 +274,7 @@ export function createPrepController(deps: PrepControllerDeps) {
     },
     /**
      * Day 1~100 영상의 'Day 자료 만들기' — 사용자가 누를 때만 (사용자 작업으로 셈).
+     * 문장이 없는 영상이면 '지금 문장 찾기'·'다시 찾기' (같은 대기열, 사용자 작업으로 먼저)
      * 이미 Day 자료가 있으면 아무것도 하지 않는다. 예전 방식(자막·자료) 실패 기록은 지우지 않고 그대로 둔다
      */
     async makeDay(videoId: string): Promise<boolean> {
@@ -283,7 +284,8 @@ export function createPrepController(deps: PrepControllerDeps) {
       await deps.store.updatePrep((s) => {
         const videos = { ...s.videos };
         const heldNow = { ...(s.held ?? {}) };
-        const hadFailure = videos[videoId]?.stage === 'dayuser';
+        // 번호 문장 찾기 실패·건너뜀도 같은 버튼(다시 찾기)으로 다시 보낸다
+        const hadFailure = videos[videoId]?.stage === 'dayuser' || videos[videoId]?.stage === 'daysentences';
         if (hadFailure) delete videos[videoId];
         delete heldNow[videoId];
         return {
@@ -307,7 +309,8 @@ export function createPrepController(deps: PrepControllerDeps) {
       if (!row || row.series !== 'day') return 'not_day';
       // Day 자료가 있어도 바꿀 수 있다 (새로 만들 자료의 재료에만 영향). 요청 대기·진행 중에는 막는다
       const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
-      if (running || row.status === 'queued') return 'busy';
+      // 번호 문장 찾기 대기는 뺄 문장이 아직 없으니 막지 않는다 (저장소가 판단)
+      if (running || (row.status === 'queued' && row.stage !== 'daysentences')) return 'busy';
       const r = await deps.store.setDayExcluded(videoId, sentenceId, excluded);
       await refresh();
       return r;
@@ -322,7 +325,7 @@ export function createPrepController(deps: PrepControllerDeps) {
       if (!row || row.series !== 'day') return 'not_day';
       // Day 자료가 있어도 확인할 수 있다 (새로 만들 자료의 재료에만 영향). 요청 대기·진행 중에는 막는다
       const running = snapshot.status.kind === 'running' && snapshot.status.videoId === videoId;
-      if (running || row.status === 'queued') return 'busy';
+      if (running || (row.status === 'queued' && row.stage !== 'daysentences')) return 'busy';
       const r = await deps.store.setDayReviewConfirmed(videoId, sentenceId, confirmed);
       await refresh();
       return r;

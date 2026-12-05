@@ -151,14 +151,17 @@ describe('Day 자료 재료: 영상 원문 후보 + 사용자 문장', () => {
     expect(await db.keySentences.where('videoId').equals('d2').count()).toBe(2);
   });
 
-  it('원문 후보도 없고 사용자 문장도 없으면 요청하지 않음', async () => {
+  it('원문 후보도 없고 사용자 문장도 없으면 Day 자료 대신 번호 문장 찾기만 (대화문 요청 없음 · 찾은 문장은 원문 후보로)', async () => {
     const { db } = createTestRepos();
     await seed(db, [], false);
     const { pc, gemini } = setup(db);
     await pc.makeDay('d2');
     await pc.start();
-    expect(gemini.createCalls).toEqual([]);
-    expect(pc.getSnapshot().rows.find((r) => r.video.id === 'd2')?.failure?.error.code).toBe('day_sentences');
+    expect(gemini.createCalls).toEqual(['daysentences:dayTwoCand1']);
+    const row = pc.getSnapshot().rows.find((r) => r.video.id === 'd2');
+    expect(row).toMatchObject({ stage: 'dayuser', status: 'not_queued', daySentences: 5, failure: null });
+    const saved = await db.keySentences.where('videoId').equals('d2').sortBy('order');
+    expect(saved.map((s) => [s.aiNumber, s.origin, s.numberSource])).toEqual([1, 2, 3, 4, 5].map((n) => [n, 'ai_extracted', 'video']));
   });
 
   it('이미 Day 자료가 있으면(예전 방식으로 만든 자료 포함) 원문 후보가 있어도 다시 만들거나 바꾸지 않음 (빼기는 새로 만들 자료의 재료에만 영향)', async () => {

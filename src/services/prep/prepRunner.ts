@@ -11,6 +11,7 @@ import { createId } from '@/utils/id';
 import { daySentenceProblem, daySeriesOf, excludedSetOf, includedDaySentences, materializeSubtitleCandidates, reuseExistingSentences, withSubtitleCandidates } from '@/services/days/daySeries';
 import { currentTranscriptOf } from '@/services/days/numberedSentences';
 import { nextPacificMidnight } from '@/utils/pacific';
+import { buildDaySentencesRequest, hasDaySentences, validateDaySentences, videoSentenceRecords } from '@/services/days/daySentencesAi';
 import { aiSentencesOf, buildDayPackRequest, buildDayUserRequest, buildPackRequest, daySentenceMap, hasDayDialogue, planPack, validateDayPack, validatePack } from './packService';
 
 /**
@@ -27,8 +28,11 @@ import { aiSentencesOf, buildDayPackRequest, buildDayUserRequest, buildPackReque
  * - 하루 상한·무료 한도·서버 문제는 대기열 전체를 멈춤, 영상 문제(거절·결과 모름·품질)는 그 영상만 '실패'
  */
 
-/** dayuser: Day 1~100 영상의 Day 자료 (사용자가 입력·선택한 핵심 문장으로, 버튼을 눌렀을 때만) */
-export type PrepStage = 'transcript' | 'pack' | 'daypack' | 'dayuser' | 'done';
+/**
+ * dayuser: Day 1~100 영상의 Day 자료 (사용자가 입력·선택한 핵심 문장으로, 버튼을 눌렀을 때만)
+ * daysentences: 문장이 하나도 없는 Day 영상 — Gemini가 영상에서 번호 문장만 찾는다 (자동 준비 몫 안에서 자동, 또는 눌러서)
+ */
+export type PrepStage = 'transcript' | 'pack' | 'daypack' | 'dayuser' | 'daysentences' | 'done';
 export type PrepRowStatus = 'ready' | 'queued' | 'failed' | 'skipped' | 'not_queued';
 
 export interface PrepRow {
@@ -87,6 +91,10 @@ export interface DaySummary {
   /** 만드는 중·대기 (보류 포함) */
   queued: number;
   failed: number;
+  /** Gemini가 영상에서 번호 문장을 찾는 중·대기 */
+  finding: number;
+  /** 번호 문장을 찾지 못함·찾기 실패 (직접 넣거나 다시 찾기) */
+  findFailed: number;
 }
 
 const hasTranscript = (ov: PrepOverview, videoId: string) =>
@@ -115,7 +123,15 @@ export function computeRows(ov: PrepOverview, st: PrepState): PrepRow[] {
       // 문장 수 = Day 자료에 실제로 쓰는 문장 (뺀 문장 제외) — 자막 번호 문장(아직 저장 전) 포함
       const material = withSubtitleCandidates(v.id, sentences, currentTranscriptOf(ov.transcripts.filter((t) => t.videoId === v.id)), excludedSetOf(ov.dayReviewConfirmed ?? {}, v.id));
       const rebuildActive = rebuilding && (requested || !!failure);
-      rows.push({ video: v, dayNumber: series.dayNumber, stage: done && !rebuildActive ? 'done' : 'dayuser', status, failure: done && !rebuilding ? null : failure, inflight: false, series: 'day', daySentences: includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length, hasMaterial: done, rebuild: rebuilding });
+      const daySentences = includedDaySentences(material, excludedSetOf(ov.dayExclusions, v.id)).length;
+      // 문장이 하나도 없는 Day 영상(뺀 문장·확인 전 문장도 없음): Gemini가 영상에서 번호 문장을 찾는다 — 자동으로 대기열에 (실패·건너뜀은 다시 누를 때까지 그대로)
+      if (!done && material.length === 0 && !hasDaySentences(sentences) && v.durationSec) {
+        const found = saved && saved.stage === 'daysentences' ? saved : null;
+        const retryingFind = st.retry.includes(v.id);
+        rows.push({ video: v, dayNumber: series.dayNumber, stage: 'daysentences', status: found && !retryingFind ? found.status : 'queued', failure: found, inflight: false, series: 'day', daySentences: 0, hasMaterial: false, rebuild: false });
+        continue;
+      }
+      rows.push({ video: v, dayNumber: series.dayNumber, stage: done && !rebuildActive ? 'done' : 'dayuser', status, failure: done && !rebuilding ? null : failure, inflight: false, series: 'day', daySentences, hasMaterial: done, rebuild: rebuilding });
       continue;
     }
     const items = ov.items.filter((i) => i.videoId === v.id);
@@ -150,15 +166,19 @@ export function summarizeRows(rows: PrepRow[]): PrepSummary {
 }
 
 export function summarizeDays(rows: PrepRow[]): DaySummary {
-  const days = rows.filter((r) => r.series === 'day');
+  const all = rows.filter((r) => r.series === 'day');
+  const find = all.filter((r) => r.stage === 'daysentences');
+  const days = all.filter((r) => r.stage !== 'daysentences');
   const waiting = days.filter((r) => r.status === 'not_queued');
   return {
-    total: days.length,
+    total: all.length,
     done: days.filter((r) => r.status === 'ready').length,
-    noSentences: waiting.filter((r) => !r.daySentences).length,
+    noSentences: waiting.filter((r) => !r.daySentences).length + find.filter((r) => r.status === 'failed' || r.status === 'skipped').length,
     canMake: waiting.filter((r) => !!r.daySentences).length,
     queued: days.filter((r) => r.status === 'queued').length,
     failed: days.filter((r) => r.status === 'failed' || r.status === 'skipped').length,
+    finding: find.filter((r) => r.status === 'queued').length,
+    findFailed: find.filter((r) => r.status === 'failed' || r.status === 'skipped').length,
   };
 }
 
@@ -370,6 +390,41 @@ async function runDayUser(video: Video, deps: PrepDeps, retry: boolean, onNote: 
   return { kind: 'ok' };
 }
 
+/**
+ * 문장이 없는 Day 영상: Gemini가 영상을 보고 번호 문장을 찾아 영상 원문 후보로 저장 (대화문은 만들지 않음).
+ * 번호 문장이 없다고 하면 건너뜀(직접 넣거나 다시 찾기), 그 사이 문장이 생겼으면 저장하지 않고 끝
+ */
+async function runDaySentences(video: Video, deps: PrepDeps, retry: boolean, onNote: (n: StepNote) => void, signal?: AbortSignal, auto = false): Promise<VideoOutcome> {
+  const now = deps.now ?? (() => new Date());
+  const ctx = await deps.store.readVideo(video.id);
+  if (!ctx) return { kind: 'fail', stage: 'daysentences', code: 'not_found', message: '영상을 찾지 못했어요.', httpStatus: null };
+  if (hasDaySentences(ctx.sentences)) return { kind: 'ok' };
+  if (!video.youtubeVideoId || !video.durationSec) return { kind: 'fail', stage: 'daysentences', skip: true, code: 'no_duration', message: '영상 길이를 몰라 문장을 찾지 않았어요. 핵심 문장을 직접 넣어 주세요.', httpStatus: null };
+  const key = `daysentences:${video.id}`;
+  const prev = await deps.store.getTask(key);
+  const prevBody = prev?.body && prev.body.task === 'daysentences' ? prev.body : null;
+  // 앞 결과를 쓸 수 없었던 경우(문장 없음·형식 오류) 다시 찾기는 새로 생성 (서버 보관 결과를 다시 받지 않게)
+  const variant = retry && prev?.status === 'failed' && (prev.error?.code === 'no_sentences' || prev.error?.code === 'invalid_result') ? (prevBody?.variant ?? 1) + 1 : (prevBody?.variant ?? 1);
+  const out = await runAiTask(key, () => buildDaySentencesRequest(video, ctx.day, variant), deps, (p) => onNote({ stage: 'daysentences', note: p.phase === 'processing' ? 'Gemini가 영상을 보고 번호 문장을 찾는 중' : p.phase === 'sending' ? '요청 보내는 중' : undefined }), signal, { retryFailed: retry, origin: auto ? 'auto' : 'user' });
+  if (!out.ok) {
+    if (PAUSE_CODES.has(out.code)) return pauseFor(out.code, out.message, out.httpStatus, now());
+    return { kind: 'fail', stage: 'daysentences', code: out.code, message: out.message, httpStatus: out.httpStatus };
+  }
+  const st = await deps.store.getTask(key);
+  const failTask = async (code: string, message: string, skip = false) => {
+    if (st) await deps.store.putTask(key, { ...st, status: 'failed', resultText: null, error: { code, message, httpStatus: null } });
+    return { kind: 'fail', stage: 'daysentences', skip, code, message, httpStatus: null } satisfies VideoOutcome;
+  };
+  const v = validateDaySentences(out.text, video.durationSec);
+  if (!v.ok) return failTask('invalid_result', `AI 결과를 쓸 수 없어요: ${v.error} ‘다시 찾기’를 누르면 새로 찾아요 (AI 요청 1회).`);
+  if (!v.sentences.length)
+    return failTask('no_sentences', `Gemini가 이 영상에서 번호 문장을 찾지 못했어요${v.notes ? ` (${v.notes})` : ''}. 핵심 문장 탭에서 직접 넣거나 ‘다시 찾기’를 눌러 주세요.`, true);
+  const iso = now().toISOString();
+  await deps.store.addDayVideoSentences(video.id, (existing) => (hasDaySentences(existing) ? null : videoSentenceRecords(video.id, v.sentences, out.requestId, iso)));
+  await markApplied(deps.store, key);
+  return { kind: 'ok' };
+}
+
 /** 다시 만들기 작업 기록을 지운다 (그 작업일 때만 — 더 새 작업은 그대로) */
 async function clearRebuildJob(deps: PrepDeps, videoId: string, jobId: string) {
   await deps.store.updatePrep((s) => {
@@ -384,8 +439,11 @@ async function clearRebuildJob(deps: PrepDeps, videoId: string, jobId: string) {
 /** auto: 사용자가 누르지 않은 자동 준비 (서버가 하루 자동 준비 몫으로 셈) */
 export async function processVideo(row: PrepRow, deps: PrepDeps, retry: boolean, onNote: (n: StepNote) => void, signal?: AbortSignal, auto = false): Promise<VideoOutcome> {
   let stage = row.stage;
-  // Day 1~100 영상은 자막·예전 방식 자료 단계를 거치지 않는다 (사용자가 누른 경우에만 여기까지 옴)
-  if (row.series === 'day') return stage === 'dayuser' && !auto ? runDayUser(row.video, deps, retry, onNote, signal) : { kind: 'ok' };
+  // Day 1~100 영상은 자막·예전 방식 자료 단계를 거치지 않는다. 번호 문장 찾기(자동 가능)와 Day 자료(사용자가 누른 경우만)
+  if (row.series === 'day') {
+    if (stage === 'daysentences') return runDaySentences(row.video, deps, retry, onNote, signal, auto);
+    return stage === 'dayuser' && !auto ? runDayUser(row.video, deps, retry, onNote, signal) : { kind: 'ok' };
+  }
   if (stage === 'transcript') {
     const r = await runTranscript(row.video, deps, retry, onNote, signal, auto);
     if (r.kind !== 'ok') return r;

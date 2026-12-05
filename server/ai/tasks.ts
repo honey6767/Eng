@@ -10,6 +10,7 @@ import {
   type AiTaskRequest,
   PHRASES_LIMITS,
   type AiPhrasesRequest,
+  type AiDaySentencesRequest,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -19,11 +20,14 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - extract : 영상 주소 → 자막 (기존)
  * - content : 저장된 자막 텍스트 → 원문 문장 + 문장 속 Chunk (영상은 다시 보내지 않음)
  * - dialogue: 사용자가 고른 여러 Day의 Chunk → 통합 실전 대화문
+ * - daysentences: Day 1~100 영상 주소 → 영상이 번호와 함께 가르친 영어 문장 (문장만, 대화문은 만들지 않음)
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences';
+/** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
+export const isVideoTask = (r: AiTaskRequest): r is AiExtractRequest | AiDaySentencesRequest => taskOf(r) === 'extract' || taskOf(r) === 'daysentences';
 export const taskOf = (r: AiTaskRequest): TaskKind => r.task ?? 'extract';
 
 const str = (v: unknown, max: number, min = 1): v is string => typeof v === 'string' && v.trim().length >= min && v.length <= max;
@@ -38,6 +42,17 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     if (typeof r.durationSec !== 'number' || !Number.isInteger(r.durationSec) || r.durationSec < 1 || r.durationSec > 24 * 3600) return null;
     if (r.variant !== undefined && !(typeof r.variant === 'number' && Number.isInteger(r.variant) && r.variant >= 2 && r.variant <= 99)) return null;
     return { videoId: r.videoId, durationSec: r.durationSec, promptVersion: r.promptVersion, ...(r.variant ? { variant: r.variant as number } : {}) } satisfies AiExtractRequest;
+  }
+  if (r.task === 'daysentences') {
+    if (typeof r.videoId !== 'string' || !isValidVideoId(r.videoId)) return null;
+    if (typeof r.durationSec !== 'number' || !Number.isInteger(r.durationSec) || r.durationSec < 1 || r.durationSec > 24 * 3600) return null;
+    if (!str(r.title, CONTENT_LIMITS.titleChars, 0)) return null;
+    if (r.dayNumber !== null && !(typeof r.dayNumber === 'number' && Number.isInteger(r.dayNumber) && r.dayNumber > 0 && r.dayNumber < 10_000)) return null;
+    if (r.variant !== undefined && !(typeof r.variant === 'number' && Number.isInteger(r.variant) && r.variant >= 2 && r.variant <= 99)) return null;
+    return {
+      task: 'daysentences', videoId: r.videoId, durationSec: r.durationSec, title: r.title, dayNumber: r.dayNumber as number | null, promptVersion: r.promptVersion,
+      ...(typeof r.variant === 'number' ? { variant: r.variant } : {}),
+    } satisfies AiDaySentencesRequest;
   }
   if (r.task === 'content') {
     if (typeof r.videoId !== 'string' || !isValidVideoId(r.videoId)) return null;
@@ -557,4 +572,41 @@ ${PARTS_RULE}
 [원문 핵심 문장]
 ${list}
 ${hints}${transcript}`;
+}
+
+// ─────────────────────────────────────────────
+// daysentences — Day 영상에서 번호 문장 찾기 (영상 주소)
+// ─────────────────────────────────────────────
+
+export const DAYSENTENCES_SCHEMA = {
+  type: 'object',
+  properties: {
+    sentences: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { number: { type: 'integer' }, text: { type: 'string' }, meaningKo: { type: 'string' }, timestampSec: { type: 'number' } },
+        required: ['number', 'text', 'meaningKo', 'timestampSec'],
+      },
+    },
+    notes: { type: 'string' },
+  },
+  required: ['sentences', 'notes'],
+} as const;
+
+export function buildDaySentencesPrompt(r: AiDaySentencesRequest): string {
+  const d = r.durationSec;
+  return `이 영상은 한국어 설명으로 영어 회화를 가르치는 학습 시리즈 영상${r.dayNumber ? ` "Day ${r.dayNumber}"` : ''}(제목: ${r.title})이며, 길이는 정확히 ${d}초입니다.
+이 시리즈는 영상마다 오늘의 영어 문장을 번호(1. 2. 3. …)와 함께 화면에 보여 주거나 읽어 주며 가르칩니다.
+다음을 JSON으로만 답하세요. 설명은 한국어로 씁니다.
+
+1. sentences: 영상이 번호를 붙여 제시한 오늘의 영어 문장을, 영상에 나온 번호와 순서 그대로 적습니다.
+- text는 화면에 나온(또는 강사가 읽어 준) 영어 문장 전체를 그대로 적습니다. 고치거나 바꾸거나 줄이지 않습니다. 번호 하나에 문장이 둘이면 둘 다 하나의 text에 그대로 적습니다.
+- number는 영상에 나온 번호입니다. 화면에 번호가 없으면 영상에서 가르친 순서대로 1부터 매깁니다.
+- 개수는 영상에 실제로 나온 만큼만 적습니다(보통 4~6개). 개수를 채우려고 문장을 만들지 않습니다.
+- 인사, 구독 안내, 한국어 설명, 표현 하나만 보여 주는 짧은 줄(예: "could use")은 넣지 않습니다. 같은 문장을 따라 말하는 반복 구간은 한 번만 적습니다.
+- meaningKo는 자연스러운 한국어 뜻(영상에 한국어 해석이 나오면 그 해석), timestampSec는 그 문장이 처음 나오는 시각(초, 0 이상 ${d} 이하, 모르면 -1)입니다.
+
+2. notes: 잘 안 보였거나 확신하지 못한 부분. 없으면 빈 문자열.
+확신이 없는 문장은 지어내지 말고 notes에 적으세요. 번호를 붙여 가르친 영어 문장이 없는 영상이면 sentences를 빈 배열로 두세요.`;
 }

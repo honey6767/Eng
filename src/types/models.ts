@@ -226,9 +226,10 @@ export interface KeySentence extends BaseRecord {
   aiNumber?: number;
   /**
    * 영상 번호 문장의 출처 — 'transcript': AI 없이 저장된 자막의 "1. …" 번호 문장에서 그대로 가져옴 (Day 1~100).
+   * 'video': 자막이 없는 Day 영상에서 Gemini가 영상을 보고 찾은 번호 문장 (바로 저장, 확인 필요로 보여 줌).
    * 이 표시가 있는 문장도 origin 'ai_extracted' + aiNumber로 저장해 기존 '영상 원문 문장' 흐름(표시·번호·Day 재료)을 그대로 쓴다
    */
-  numberSource?: 'transcript';
+  numberSource?: 'transcript' | 'video';
   /** 화면 계산용(저장하지 않음): 자막 번호 문장이 끝맺음 없이 끊겨 다음 줄과 합칠지 확실하지 않음 — 사용자가 확인해야 함 */
   numberReview?: boolean;
   /** 화면 계산용(저장하지 않음): 확인 필요였던 자막 번호 문장을 사용자가 확인하고 Day 자료에 넣기로 함 (appMeta 'dayReviewConfirmed') */

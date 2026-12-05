@@ -1,6 +1,6 @@
 import type { AiExtractRequest, AiExtractResponse, AiFailureCode, AiTaskRequest, AiUsageResponse } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
-import { bodyHashSource, taskOf, validateTaskRequest } from './tasks.ts';
+import { bodyHashSource, isVideoTask, validateTaskRequest } from './tasks.ts';
 import type { GeminiClient, GeminiFailureDetail } from './gemini.ts';
 import { CREATE_LEASE_MS, nextPacificMidnight, pacificDate, type LedgerRow, type LedgerStore } from './ledger.ts';
 
@@ -65,7 +65,7 @@ const OUTPUT_MARGIN_TOKENS = 15_000;
 
 /** 생성 요청 1건의 토큰 추정 — 영상은 실측(1초에 약 91토큰)보다 여유 있게 100, 텍스트는 3자에 1토큰 */
 export function estimateRequestTokens(req: AiTaskRequest, videoSec: number): number {
-  return (taskOf(req) === 'extract' ? videoSec * 100 : Math.ceil(JSON.stringify(req).length / 3)) + OUTPUT_MARGIN_TOKENS;
+  return (isVideoTask(req) ? videoSec * 100 : Math.ceil(JSON.stringify(req).length / 3)) + OUTPUT_MARGIN_TOKENS;
 }
 
 /** 지금 보내도 되는지 — 기다려야 하면 남은 ms */
@@ -224,10 +224,10 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
   const auto = requestOrigin(input.body) === 'auto';
   const bodyHash = await sha256(bodyHashSource(req));
   const workKey = workKeyOf(bodyHash);
-  // 자막 추출만 영상 분량을 쓴다. 문장·Chunk·대화문은 텍스트만 보내므로 요청 수만 센다
-  const task = taskOf(req);
+  // 영상 주소를 보내는 작업(자막 추출·Day 번호 문장 찾기)만 영상 분량을 쓴다. 문장·Chunk·대화문은 텍스트만 보내므로 요청 수만 센다
+  const videoTask = isVideoTask(req);
   const ledgerVideoId = req.task === 'dialogue' ? 'dialogue' : req.task === 'phrases' ? 'phrases' : req.videoId;
-  const videoSec = task === 'extract' ? (req as { durationSec: number }).durationSec : 0;
+  const videoSec = videoTask ? req.durationSec : 0;
   const { store, caps } = deps;
 
   // ── 한 덩어리 (await 없음): 조회·예약 ──
@@ -251,7 +251,7 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
     key: workKey, bodyHash, videoId: ledgerVideoId, durationSec: videoSec, state: 'creating', interactionId: null, leaseUntil: t + CREATE_LEASE_MS,
     pacificDate: date, counted: false, failureCode: null, failureMessage: null, consumed: false, resultText: null, model: null, usageJson: null, createdAt: existing?.createdAt ?? t, updatedAt: t,
   };
-  if (task === 'extract' && videoSec > caps.maxVideoSec) {
+  if (videoTask && videoSec > caps.maxVideoSec) {
     const row = { ...base, state: 'failed' as const, leaseUntil: null, failureCode: 'too_long', failureMessage: `한 번에 처리할 수 있는 길이(${Math.round(caps.maxVideoSec / 60)}분)를 넘는 영상이에요.` };
     store.put(row);
     return respond(row);

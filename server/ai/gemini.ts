@@ -10,7 +10,7 @@
  */
 
 import type { AiTaskRequest } from '../../src/types/aiApi.ts';
-import { buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
+import { buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
@@ -110,26 +110,27 @@ export function buildPrompt(durationSec: number): string {
 확신이 없으면 지어내지 말고 confidence와 notes로 표시하세요.`;
 }
 
-export function buildCreateBody(model: string, videoId: string, durationSec: number) {
+export function buildCreateBody(model: string, videoId: string, durationSec: number, prompt = buildPrompt(durationSec), schema: unknown = EXTRACTION_SCHEMA) {
   return {
     model,
     background: true,
     store: true,
     input: [
       { type: 'video', uri: `https://www.youtube.com/watch?v=${videoId}` },
-      { type: 'text', text: buildPrompt(durationSec) },
+      { type: 'text', text: prompt },
     ],
-    response_format: { type: 'text', mime_type: 'application/json', schema: EXTRACTION_SCHEMA },
+    response_format: { type: 'text', mime_type: 'application/json', schema },
   };
 }
 
-/** 작업 종류별 생성 요청 본문 — 자막 추출만 영상 주소를 보내고, 나머지는 텍스트만 보낸다 */
+/** 작업 종류별 생성 요청 본문 — 자막 추출·Day 번호 문장 찾기만 영상 주소를 보내고, 나머지는 텍스트만 보낸다 */
 export function createBodyFor(model: string, input: AiTaskRequest) {
   if (input.task === 'content') return buildTextCreateBody(model, buildContentPrompt(input), CONTENT_SCHEMA);
   if (input.task === 'dialogue') return buildTextCreateBody(model, buildDialoguePrompt(input), DIALOGUE_SCHEMA);
   if (input.task === 'pack') return buildTextCreateBody(model, buildPackPrompt(input), PACK_SCHEMA);
   if (input.task === 'daypack') return buildTextCreateBody(model, buildDayPackPrompt(input), DAYPACK_SCHEMA);
   if (input.task === 'phrases') return buildTextCreateBody(model, buildPhrasesPrompt(input), PHRASES_SCHEMA);
+  if (input.task === 'daysentences') return buildCreateBody(model, input.videoId, input.durationSec, buildDaySentencesPrompt(input), DAYSENTENCES_SCHEMA);
   return buildCreateBody(model, input.videoId, input.durationSec);
 }
 

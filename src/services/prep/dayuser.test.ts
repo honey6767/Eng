@@ -74,32 +74,36 @@ async function seedDay7(db: StudyDatabase, yt = 'daySeven007') {
 }
 
 describe('Day 1~100: 자동 준비에서 빠진다', () => {
-  it('등록·전체 시작·앱 재실행 모두 Day 영상은 요청하지 않고, 일반 영상(Day 101 포함)만 자동 준비', async () => {
+  it('등록·전체 시작·앱 재실행: Day 영상은 대화문을 요청하지 않고(문장이 없으면 번호 문장 찾기만), 일반 영상(Day 101 포함)만 자동 준비', async () => {
     const { db } = createTestRepos();
     await seedVideo(db, 'd3', 'dayThree003', '[Day 3] a', { transcript: ['1. I could use a break.'] });
     await seedVideo(db, 'd5', 'dayFive0005', '[Day 5] no transcript');
     await seedVideo(db, 'g1', 'general0001', '[Day 101] general', { transcript: ['1. I could use a break.'] });
     await seedVideo(db, 'g2', 'general0002', 'Small talk', { transcript: ['1. That sounds like a plan.'] });
-    const { client, gemini } = server();
+    const { client, gemini, sent } = server();
     const pc = device(db, client);
     await pc.enqueue(['d3', 'd5', 'g1']); // 새로 등록
     await pc.startAll(); // 기존 영상 자료 만들기 시작
     await pc.start();
     await device(db, client).resume(); // 앱 재실행
     await pc.start();
-    expect(gemini.createCalls.sort()).toEqual(['pack:general0001', 'pack:general0002']);
+    // d3(번호 목록이 아닌 자막)·d5(자막 없음)는 문장이 없어 Gemini가 영상에서 번호 문장만 찾는다 — 대화문(daypack)은 요청하지 않음
+    expect(gemini.createCalls.sort()).toEqual(['daysentences:dayFive0005', 'daysentences:dayThree003', 'pack:general0001', 'pack:general0002']);
     const rows = pc.getSnapshot().rows;
-    expect(rows.find((r) => r.video.id === 'd3')).toMatchObject({ series: 'day', dayNumber: 3, stage: 'dayuser', status: 'not_queued', daySentences: 0 });
+    expect(rows.find((r) => r.video.id === 'd3')).toMatchObject({ series: 'day', dayNumber: 3, stage: 'dayuser', status: 'not_queued', daySentences: 5 });
     expect(rows.find((r) => r.video.id === 'g1')).toMatchObject({ series: 'general', status: 'ready' });
-    // 집계: 자동 준비는 일반 영상만, Day는 따로
-    expect(pc.getSnapshot().summary).toMatchObject({ total: 2, ready: 2, day: { total: 2, done: 0, noSentences: 2, canMake: 0, queued: 0, failed: 0 } });
+    // 집계: 자동 준비는 일반 영상만, Day는 따로 (찾은 문장으로 '만들 수 있음')
+    expect(pc.getSnapshot().summary).toMatchObject({ total: 2, ready: 2, day: { total: 2, done: 0, noSentences: 0, canMake: 2, queued: 0, failed: 0, finding: 0, findFailed: 0 } });
+    // 번호 문장 찾기는 자동 준비로 센다
+    expect(sent.filter((x) => x.body.task === 'daysentences').every((x) => x.body.origin === 'auto')).toBe(true);
     // Day 영상은 자막 작업도 만들지 않는다
     expect(await db.extractionJobs.count()).toBe(0);
   });
 
   it('예전 대기열 항목·실패 기록은 지우지 않고 건너뛴다 (Day 행에는 예전 방식 실패를 보여 주지 않음)', async () => {
     const { db } = createTestRepos();
-    await seedVideo(db, 'd8', 'dayEight008', '[Day 8] old queue', { transcript: ['1. I could use a break.'] });
+    // 번호 문장이 있는 영상 (문장이 없으면 번호 문장 찾기 대상이 된다)
+    await seedVideo(db, 'd8', 'dayEight008', '[Day 8] old queue', { transcript: ['1. I could use a break.', '2. You could use some rest.'] });
     const store = createContentStore(db);
     const oldFailure = { status: 'failed' as const, stage: 'pack' as const, error: { code: 'gemini_failed', message: '예전 실패', httpStatus: 502 }, attempts: 1, updatedAt: T };
     await store.updatePrep((s) => ({ ...s, queue: ['d8'], retry: ['d8'], videos: { d8: oldFailure } }));
@@ -130,7 +134,7 @@ describe('Day 1~100: 자동 준비에서 빠진다', () => {
 
   it('제목은 일반이어도 Day 정리에서 확정한 번호가 1~100이면 Day / 제안만 된 번호는 무시', async () => {
     const { db } = createTestRepos();
-    await seedVideo(db, 'c1', 'confirmed01', 'No number title', { transcript: ['1. I could use a break.'] });
+    await seedVideo(db, 'c1', 'confirmed01', 'No number title', { transcript: ['1. I could use a break.', '2. You could use some rest.'] });
     await seedVideo(db, 's1', 'suggested01', 'Another title', { transcript: ['1. I could use a break.'] });
     await db.dayAssignments.add({ id: 'da1', createdAt: T, updatedAt: T, videoId: 'c1', dayNumber: 20, status: 'confirmed', source: 'user' } as never);
     await db.dayAssignments.add({ id: 'da2', createdAt: T, updatedAt: T, videoId: 's1', dayNumber: 21, status: 'suggested', source: 'title' } as never);

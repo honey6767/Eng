@@ -107,9 +107,9 @@ const VIDEOS = [
   // 확인 필요 문장을 사용자가 확인하고 넣는 경우 (Day 4와 같은 자막)
   { id: 'd8', yt: 'dayEight008', title: '[Day 8] could use a break (확인)', transcript: ["Today's expression is could use.", '1. I could use a break', 'Now repeat after me.', '2. We could use a hand.', '3. They could use more time.', 'Great, keep going.'] },
   // [B] 번호 Chunk 목록만 (문장으로 끝맺지 않음) — 자동으로 넣지 않음
-  { id: 'd5', yt: 'dayFive0005', title: '[Day 5] chunk list', transcript: ["Today's expression is could use.", '1. Could use', '2. Could really use', '3. Could seriously use', 'See you!'] },
+  { id: 'd5', yt: 'dayFive0005', title: '[Day 5] chunk list', durationSec: null, transcript: ["Today's expression is could use.", '1. Could use', '2. Could really use', '3. Could seriously use', 'See you!'] },
   // [B] 문장처럼 보이는 번호 목록이 둘 — 자동으로 고르지 않음
-  { id: 'd6', yt: 'daySix00006', title: '[Day 6] two lists', transcript: ['1. Thank you so much for watching.', '2. Please subscribe to my channel.', ...NUMBERED.map((s, i) => `${i + 1}. ${s}`)] },
+  { id: 'd6', yt: 'daySix00006', title: '[Day 6] two lists', durationSec: null, transcript: ['1. Thank you so much for watching.', '2. Please subscribe to my channel.', ...NUMBERED.map((s, i) => `${i + 1}. ${s}`)] },
   // 짧은 번호 문장 1~3번 (단어 수로 거르지 않음)
   { id: 'd3', yt: 'dayThree003', title: '[Day 3] short replies', transcript: ["Today's expression is short replies.", '짧은 대답을 연습해 볼게요.', '1. Sounds good.', '2. That makes sense.', '3. No worries!', 'Sounds good.', 'See you tomorrow!'] },
 ];
@@ -123,7 +123,7 @@ const seed = (page) =>
           const db = req.result;
           const tx = db.transaction(['videos', 'transcripts', 'keySentences', 'expressions', 'learningItems', 'dialogues', 'dialogueProgress', 'reviewStates', 'appMeta'], 'readwrite');
           videos.forEach((v, i) => {
-            tx.objectStore('videos').add({ id: v.id, createdAt: now, updatedAt: now, playlistId: null, youtubeVideoId: v.yt, title: v.title, url: null, thumbnailUrl: null, durationSec: 300, orderIndex: i, randomOrderKey: i / 10, status: 'new', completedAt: null, sources: [{ kind: 'manual', addedAt: now }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
+            tx.objectStore('videos').add({ id: v.id, createdAt: now, updatedAt: now, playlistId: null, youtubeVideoId: v.yt, title: v.title, url: null, thumbnailUrl: null, durationSec: v.durationSec === undefined ? 300 : v.durationSec, orderIndex: i, randomOrderKey: i / 10, status: 'new', completedAt: null, sources: [{ kind: 'manual', addedAt: now }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
             tx.objectStore('transcripts').add({ id: `tr-${v.id}`, createdAt: now, updatedAt: now, videoId: v.id, source: 'ai_transcription', status: 'success', rawText: '', segments: v.transcript.map((text, j) => ({ startSec: j * 4, endSec: j * 4 + 3, text })) });
           });
           // 주요 표현: AI가 뽑은 짧은 표현(Chunk) — 세 영상 모두 (Day 핵심 문장이 아님)
@@ -301,6 +301,7 @@ async function main() {
     check('Day 8: 확인한 문장이 원문 그대로 요청·저장 (축약·변형 없음, 확인 표시는 저장 안 함)', same(sent8, ['I could use a break', 'We could use a hand.', 'They could use more time.']) && saved8?.english === 'I could use a break' && !('numberReview' in (saved8 ?? {})) && !('numberReviewConfirmed' in (saved8 ?? {})), JSON.stringify(sent8));
 
     // ── 4-3. [B] Day 5·6: 모호한 번호 목록은 자동으로 넣지 않고 후보로만 ──
+    // (영상 길이를 모르게 둬서 Gemini 번호 문장 찾기는 돌지 않음 — 그 동작은 e2e-day / daySentencesAi.test에서 확인)
     await page.goto(`${BASE}/videos/d5?tab=sentences`);
     const held5 = page.getByTestId('day-numbered-held');
     check('Day 5: 번호 Chunk 목록만 → 자동으로 넣지 않음 (후보 안내, 원문 후보 카드 없음, 문장 입력 전)', (await visible(held5, 8000)) && (await held5.getAttribute('data-reason')) === 'not_sentences' && (await page.getByTestId('day-candidates').count()) === 0 && (await page.getByTestId('day-material').getAttribute('data-state')) === 'no_sentences');

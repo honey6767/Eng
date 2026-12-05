@@ -74,7 +74,7 @@ const seed = (page) =>
         req.onsuccess = () => {
           const db = req.result;
           const tx = db.transaction(['videos', 'dialogues', 'learningItems'], 'readwrite');
-          tx.objectStore('videos').add({ id: 'v1', createdAt: NOW, updatedAt: NOW, playlistId: null, youtubeVideoId: 'eNODHkrNuDA', title: '[Day 11] 필요해 I need 말고', url: null, thumbnailUrl: null, durationSec: 300, orderIndex: 0, randomOrderKey: 0, status: 'learning', completedAt: null, sources: [{ kind: 'manual', addedAt: NOW }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
+          tx.objectStore('videos').add({ id: 'v1', createdAt: NOW, updatedAt: NOW, playlistId: null, youtubeVideoId: 'eNODHkrNuDA', title: '[Day 11] 필요해 I need 말고', url: null, thumbnailUrl: null, durationSec: null /* 길이 모름 → Gemini 번호 문장 찾기 안 함 (이 테스트는 AI 0회 확인) */, orderIndex: 0, randomOrderKey: 0, status: 'learning', completedAt: null, sources: [{ kind: 'manual', addedAt: NOW }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
           tx.objectStore('dialogues').add(DIALOGUE);
           ITEMS.forEach((i) => tx.objectStore('learningItems').add(i));
           tx.oncomplete = () => (db.close(), resolve(true));

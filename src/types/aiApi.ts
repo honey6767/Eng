@@ -117,6 +117,23 @@ export interface AiPhrasesRequest {
   promptVersion: string;
 }
 
+/**
+ * Day 1~100 영상의 번호 문장 찾기 — 영상 주소를 보내 Gemini가 영상에서 번호와 함께 가르친 영어 문장을 그대로 적는다.
+ * 문장이 하나도 없는 Day 영상만 (자동 준비 몫 안에서 자동, 또는 사용자가 눌러서). 대화문은 만들지 않는다
+ */
+export const AI_DAYSENTENCES_PROMPT_VERSION = 'ds1';
+
+export interface AiDaySentencesRequest {
+  task: 'daysentences';
+  videoId: string;
+  durationSec: number;
+  title: string;
+  dayNumber: number | null;
+  promptVersion: string;
+  /** 2~99: 앞 결과를 쓸 수 없어 다시 찾기 (없으면 1번째) */
+  variant?: number;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -134,7 +151,7 @@ export interface AiUsageResponse {
   phrases: { used: number };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

@@ -10,8 +10,8 @@ import { extractNumberedSentences } from './numberedSentences';
  * 2. 없으면 제목의 [Day N]
  * 3. 1~100이면 Day 영상, 그 밖(0, 101 이상, 형식 불일치)은 일반 영상
  *
- * Day 영상은 자동 AI 처리(자막 추출·AI 자막·자료 생성)를 하지 않는다.
- * 'Day 자료 만들기'를 눌렀을 때만 요청한다. 재료: 영상 원문 번호 문장(기본 포함 — 예전에 AI가 자막에서 찾아 저장한 번호 문장,
+ * Day 영상은 자동 AI 자료 생성(자막 추출·AI 자막·대화문)을 하지 않는다. 대화문은 'Day 자료 만들기'를 눌렀을 때만 요청한다.
+ * 예외: 번호 문장이 하나도 없는 Day 영상은 Gemini가 영상에서 번호 문장만 찾는다 (하루 자동 준비 몫 안에서 자동, 또는 사용자가 눌러서). 재료: 영상 원문 번호 문장(기본 포함 — 예전에 AI가 자막에서 찾아 저장한 번호 문장,
  * 그리고 저장된 자막의 "1. …" 번호 문장) + 사용자가 직접 입력하거나 자막에서 고른 문장 − 사용자가 뺀 문장, 같은 문장은 한 번만.
  * 주요 표현(AI가 뽑은 Chunk·짧은 표현)은 Day 핵심 문장이 아니다 — 재료·개수에 넣지 않는다.
  */
@@ -142,6 +142,13 @@ export function numberedSentenceId(videoId: string, number: number, text: string
 }
 
 export const isSubtitleNumbered = (s: Pick<KeySentence, 'numberSource'>) => s.numberSource === 'transcript';
+/** Gemini가 영상에서 찾은 번호 문장 (자막이 없는 Day 영상) */
+export const isVideoNumbered = (s: Pick<KeySentence, 'numberSource'>) => s.numberSource === 'video';
+
+/** Gemini가 영상에서 찾은 번호 문장 id — 같은 영상·번호·문장이면 같은 id (두 번 저장되지 않게) */
+export function videoNumberedSentenceId(videoId: string, number: number, text: string): string {
+  return numberedSentenceId(videoId, number, text).replace(/^ks-num-/, 'ks-vnum-');
+}
 
 /**
  * 확인 필요 자막 번호 문장 중 사용자가 확인하고 Day 자료에 넣기로 한 문장 — appMeta 'dayReviewConfirmed' { [영상 id]: [문장 id, …] }
