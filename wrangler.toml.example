@@ -16,3 +16,22 @@ compatibility_date = "2026-01-01"
 ALLOWED_ORIGIN = "https://your-app.pages.dev"
 # 하루 사용 상한(단위). YouTube 무료 할당량(10,000)보다 낮게.
 YOUTUBE_DAILY_UNIT_CAP = "9000"
+
+# Durable Object (SQLite — Workers Free에서 사용 가능, 결제 없음)
+# AI_LEDGER: Gemini 요청 장부 / SYNC_STORE: 기기 간 학습 기록 동기화
+[[durable_objects.bindings]]
+name = "AI_LEDGER"
+class_name = "AiLedger"
+
+[[durable_objects.bindings]]
+name = "SYNC_STORE"
+class_name = "SyncHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AiLedger"]
+
+# 동기화 추가 — 기존 AiLedger와 그 기록은 그대로
+[[migrations]]
+tag = "v2-sync"
+new_sqlite_classes = ["SyncHub"]
