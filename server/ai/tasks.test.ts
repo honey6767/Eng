@@ -120,3 +120,39 @@ describe('북마크 예문(bmexamples)·내 문장 봐 주기(sentcheck)', () =>
     expect(readUsage(store, DEFAULT_AI_CAPS, Date.parse('2026-12-08T10:00:00Z')).coach).toEqual({ used: 2 });
   });
 });
+
+describe('문장 질문(ask)', () => {
+  const ak = { task: 'ask', promptVersion: 'ak1', sentenceEn: 'I could really use a coffee.', sentenceKo: '커피가 정말 필요해.', contextEn: 'A: Long day? / B: I could really use a coffee.', question: "I'm dying for a coffee라고 해도 원어민이 많이 써요?" };
+
+  it('요청 검사: 길이·빈 질문 거절, 텍스트만 · 프롬프트에 문장·질문', () => {
+    expect(validateTaskRequest(ak)).toEqual(ak);
+    expect(validateTaskRequest({ ...ak, question: ' ' })).toBeNull();
+    expect(validateTaskRequest({ ...ak, question: 'x'.repeat(401) })).toBeNull();
+    expect(validateTaskRequest({ ...ak, sentenceEn: '' })).toBeNull();
+    expect(validateTaskRequest({ ...ak, contextEn: 'x'.repeat(1201) })).toBeNull();
+    expect(validateTaskRequest({ ...ak, contextEn: '' })).toMatchObject({ contextEn: '' });
+    const body = createBodyFor('gemini-x', validateTaskRequest(ak)!) as { input: { type: string }[] };
+    expect(body.input.every((i) => i.type === 'text')).toBe(true);
+    const p = JSON.stringify(body);
+    expect(p).toContain('I could really use a coffee.');
+    expect(p).toContain("I'm dying for a coffee");
+    expect(p).toContain('common');
+  });
+
+  it('장부: 요청 1회로 세고 같은 질문은 재사용 · 사용량 ask', async () => {
+    const store = memoryLedgerStore();
+    const g = createMockGemini();
+    const deps = { store, gemini: g, caps: { ...DEFAULT_AI_CAPS, minGapMs: 0 }, now: () => Date.parse('2026-12-08T10:00:00Z') };
+    const key = '55555555-5555-4555-8555-555555555555';
+    let r = await handleAiExtract({ idempotencyKey: key, body: { ...ak, origin: 'user' } }, deps);
+    for (let n = 0; n < 3 && r.body.state !== 'succeeded'; n++) r = await handleAiExtract({ idempotencyKey: key, body: { ...ak, origin: 'user' } }, deps);
+    expect(r.body.state).toBe('succeeded');
+    expect(JSON.parse((r.body as { resultText: string }).resultText)).toMatchObject({ mine: { en: "I'm dying for a coffee", verdict: 'common' } });
+    const again = await handleAiExtract({ idempotencyKey: '66666666-6666-4666-8666-666666666666', body: ak }, deps);
+    expect(again.body.state).toBe('succeeded');
+    expect(g.createCalls).toEqual(['ask']);
+    expect(store.getUsage('2026-12-08')).toMatchObject({ videoSec: 0, requests: 1 });
+    const { readUsage } = await import('./extractHandler.ts');
+    expect(readUsage(store, DEFAULT_AI_CAPS, Date.parse('2026-12-08T10:00:00Z')).ask).toEqual({ used: 1 });
+  });
+});

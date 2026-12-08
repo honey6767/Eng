@@ -5,6 +5,7 @@ import { createExtractionStore } from './extractionStore';
 import { createContentStore } from './contentStore';
 import { createMistakeStore, readPracticeSources } from './mistakeStore';
 import { createBookmarkStore } from './bookmarkStore';
+import { createQuestionStore } from './questionStore';
 import type { Repositories } from './types';
 
 /**
@@ -30,4 +31,7 @@ export const mistakeStore = createMistakeStore(db);
 
 /** 북마크 문장 (appMeta 'reviewBookmarks' — 스키마 변경 없음) */
 export const bookmarkStore = createBookmarkStore(db);
+
+/** 문장 질문 (appMeta 'sentenceQuestions' — 스키마 변경 없음) */
+export const questionStore = createQuestionStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

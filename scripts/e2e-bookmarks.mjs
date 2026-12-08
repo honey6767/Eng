@@ -443,8 +443,71 @@ try {
   }
   check('복습 문제에 "✗ 틀렸던 줄" 표시 · 북마크와 같은 복습에서 나옴', sawBadge);
 
+  // ── 6. 암기 화면 오른쪽 '💬 AI에게 물어보기' → ☆ 북마크 → 복습에 '💭 헷갈렸던 표현'으로 작게 ──
+  await page.goto(`${BASE}/dialogues/dlg1/memorize`);
+  const panel = page.getByTestId('ask-panel');
+  await panel.waitFor();
+  const pb = await panel.boundingBox();
+  const lb = await page.getByTestId('memorize-lines').boundingBox();
+  check('아이패드 화면에서 질문 패널이 대화문 오른쪽에 · 처음엔 줄을 고르라는 안내', pb.x > lb.x + lb.width - 5 && Math.abs(pb.y - lb.y) < 40 && (await page.getByTestId('ask-empty').count()) === 1, `패널 x=${Math.round(pb.x)} · 대화문 끝 x=${Math.round(lb.x + lb.width)}`);
+  const line2 = page.locator('[data-bm-line="l2"]');
+  await line2.getByTestId('ask-line').click();
+  check('줄의 💬 질문 → 그 문장이 패널에', (await page.getByTestId('ask-sentence').innerText()).includes('We ran out of coffee this morning.'));
+  await page.getByTestId('ask-template').filter({ hasText: '이렇게 말해도 돼요?' }).click();
+  await page.keyboard.type("We're out of coffee");
+  const qText = await page.getByTestId('ask-input').inputValue();
+  check('질문 고르기 → 따옴표 안에 내 문장을 바로 입력', qText === "“We're out of coffee”라고 말해도 돼요? 원어민도 많이 써요?", qText);
+  const hadL2 = Object.values(await readMarks(page)).some((x) => !x.removedAt && x.lineIds.includes('l2'));
+  await page.getByTestId('ask-send').click();
+  await page.getByTestId('ask-answer').first().waitFor({ timeout: 60000 });
+  const ans = await page.getByTestId('ask-answer').first().innerText();
+  const askBody = aiBodies.find((b) => b.task === 'ask');
+  check('답 · 내가 생각한 문장 판정 · 다른 표현', ans.includes("We're out of coffee") && ans.includes('원어민이 많이 써요') && ans.includes('I could go for a coffee.') && !ans.includes('원래 문장 (앱이 빼야 함)'), ans.replace(/\n/g, ' / ').slice(0, 200));
+  check('앞뒤 줄을 함께 보내 상황을 알려 줌', askBody?.contextEn === "A: I could really use a cup of coffee right now. / B: We ran out of coffee this morning. / A: Then let's go grab some." && askBody?.origin === 'user', askBody?.contextEn);
+  await page.screenshot({ path: `${SHOTS}/bm-08-ask.png` });
+  await page.getByTestId('ask-template').filter({ hasText: '이렇게 말해도 돼요?' }).click();
+  await page.keyboard.type("We're out of coffee");
+  await page.getByTestId('ask-send').click();
+  await page.waitForTimeout(800);
+  check('같은 질문은 저장된 답을 보여 줌 (새 요청 없음)', (await page.getByTestId('ask-answer').count()) === 1 && aiKeys.ask?.size === 1 && (await page.getByText('같은 질문의 답이 이미 있어요').count()) > 0);
+  await page.getByTestId('ask-save').click();
+  await page.waitForTimeout(500);
+  const qs = Object.values(await readMeta(page, 'sentenceQuestions'));
+  const l2bm = Object.values(await readMarks(page)).find((x) => !x.removedAt && x.lineIds.includes('l2'));
+  check('☆ 북마크 → 질문 저장 · 그 줄도 북마크 복습에 (이미 있으면 그대로)', qs.length === 1 && qs[0].saved === true && (await page.getByTestId('ask-answer').getAttribute('data-saved')) === 'true' && !!l2bm, `원래 북마크 ${hadL2 ? '있음' : '없음'}`);
+  await page.getByTestId('ask-line').first().click();
+  check('다른 줄을 고르면 그 줄의 질문만 보임', (await page.getByTestId('ask-answer').count()) === 0);
+  if (!hadL2) {
+    for (let t = 0; t < 30 && !(await readMeta(page, 'bookmarkExamples'))[l2bm.id]; t++) await page.waitForTimeout(1000);
+  }
+  await makeDue(page, [l2bm.id]);
+  await page.goto(`${BASE}/bookmarks`);
+  const row2 = page.getByTestId('bookmark-row').filter({ has: page.getByTestId('bookmark-row-confused') });
+  await row2.first().waitFor({ timeout: 5000 }).catch(() => {});
+  check('북마크 목록에 "💭 헷갈렸던 표현 1개"', (await row2.count()) === 1 && (await row2.innerText()).includes('💭 헷갈렸던 표현 1개'), `${await row2.count()}줄 · ${(await row2.allInnerTexts()).join(' | ').replace(/\n/g, ' / ').slice(0, 200)}`);
+  await chooseMode(page, 'roleplay');
+  await page.getByTestId('bookmark-start').click();
+  let sawHint = false;
+  let sawNote = false;
+  for (let i = 0; i < 6 && !(await page.getByTestId('bookmark-summary').count()); i++) {
+    const mineQ = (await page.getByTestId('bookmark-prompt').innerText()) === '우리 커피 다 떨어졌어.';
+    if (mineQ) sawHint = (await page.getByTestId('confused-hint').count()) === 1 && !(await page.getByTestId('bookmark-question').innerText()).includes("We're out of coffee");
+    await page.getByTestId('bookmark-check').click();
+    if (mineQ) {
+      const n = await page.getByTestId('confused-notes').innerText().catch(() => '');
+      sawNote = n.includes("We're out of coffee") && n.includes('원어민이 많이 써요');
+      await page.getByTestId('confused-notes').scrollIntoViewIfNeeded().catch(() => {});
+      await page.screenshot({ path: `${SHOTS}/bm-09-confused.png` });
+    }
+    await page.getByTestId('bookmark-rate-hard').click();
+    await page.waitForTimeout(300);
+  }
+  check('복습: 정답 확인 전에는 "헷갈렸던 표현이 있어요"만 · 답을 미리 보여 주지 않음', sawHint);
+  check('복습: 정답 확인 뒤 헷갈렸던 내 문장과 판정을 작게 보여 줌', sawNote);
+
   const counts = Object.fromEntries(Object.entries(aiKeys).map(([k, v]) => [k, v.size]));
-  check('AI 요청은 Chunk·예문 2회(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회뿐', JSON.stringify(counts) === JSON.stringify({ bmexamples: 2, sentcheck: 1 }), JSON.stringify(counts));
+  const want = { bmexamples: hadL2 ? 2 : 3, sentcheck: 1, ask: 1 };
+  check('AI 요청은 Chunk·예문(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회 + 질문 1회뿐', JSON.stringify(counts) === JSON.stringify(want), `${JSON.stringify(counts)} (기대 ${JSON.stringify(want)})`);
   check('콘솔·페이지 오류 없음', errors.length === 0, errors.slice(0, 3).join(' / '));
 } catch (e) {
   check('실행 중 오류 없음', false, String(e?.stack ?? e).slice(0, 400));

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { bookmarkStore, repos } from '@/repositories';
+import { bookmarkStore, questionStore, repos } from '@/repositories';
+import { questionsForBookmark, type SentenceQuestion } from '@/repositories/questionStore';
+import { VERDICT_LABEL } from '@/services/questions';
 import type { BookmarkItem, BookmarkNote } from '@/repositories/bookmarkStore';
 import { bookmarkExercise, checkBookmarkAnswer, dueBookmarks, type BookmarkCheck } from '@/services/bookmarks/bookmarkReview';
 import { checkMySentence, fetchMissingExamples, missingExamples, type SentFeedback } from '@/services/bookmarks/bookmarkCoach';
@@ -184,6 +186,7 @@ export function BookmarksPage() {
                       </Link>
                     )}
                   </div>
+                  <ConfusedNotes item={x} compact />
                   {notes[x.id] ? (
                     <details className="mt-1.5 text-sm" data-testid="bookmark-row-examples">
                       <summary className="cursor-pointer text-xs font-semibold text-brand">
@@ -386,6 +389,7 @@ function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }
           ),
         )}
       </p>
+      {!check && <ConfusedNotes item={item} hintOnly />}
       <textarea
         value={mine}
         onChange={(e) => setMine(e.target.value)}
@@ -424,6 +428,7 @@ function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }
             </p>
           )}
           {scene?.reply && <Bubble line={scene.reply} who={`상대의 대답 (${scene.reply.speaker})`} tone="reply" />}
+          <ConfusedNotes item={item} />
           <NoteBlock note={examples} />
           <div className="flex flex-wrap gap-2">
             {(['wrong', 'hard', 'easy'] as Rating[]).map((r) => (
@@ -481,6 +486,7 @@ function MySentenceQuestion({ item, examples, no, total, onDone }: { item: Bookm
         </p>
         {item.contextKo && <p className="mt-0.5 text-sm text-muted">원래 문장 뜻: {item.contextKo}</p>}
       </div>
+      <ConfusedNotes item={item} />
       <NoteBlock note={examples} />
       <textarea
         value={mine}
@@ -541,3 +547,65 @@ function MySentenceQuestion({ item, examples, no, total, onDone }: { item: Bookm
   );
 }
 
+const VERDICT_TEXT = { common: 'text-ok', ok: 'text-info', awkward: 'text-danger' } as const;
+
+/**
+ * 💭 헷갈렸던 표현 — 암기 화면에서 이 줄에 대해 AI에게 묻고 ☆ 북마크한 것을 작게 보여 준다
+ * - hintOnly: 정답 확인 전 (답을 미리 보여 주지 않고 있다는 것만)
+ * - compact: 목록 줄 (접어 둠)
+ */
+function ConfusedNotes({ item, hintOnly, compact }: { item: BookmarkItem; hintOnly?: boolean; compact?: boolean }) {
+  const all = useLiveData(() => questionStore.list(), []);
+  const saved = questionsForBookmark(all ?? [], item).filter((q) => q.saved);
+  if (!saved.length) return null;
+  if (hintOnly)
+    return (
+      <p className="text-xs text-subtle" data-testid="confused-hint">
+        💭 전에 헷갈렸던 표현 {saved.length}개 — 정답 확인 뒤에 보여요
+      </p>
+    );
+  const list = (
+    <ul className="space-y-1" data-testid="confused-list">
+      {saved.map((q) => (
+        <ConfusedRow key={q.id} q={q} />
+      ))}
+    </ul>
+  );
+  if (compact)
+    return (
+      <details className="mt-1.5 text-sm" data-testid="bookmark-row-confused">
+        <summary className="cursor-pointer text-xs font-semibold text-butter-ink">💭 헷갈렸던 표현 {saved.length}개</summary>
+        <div className="mt-1">{list}</div>
+      </details>
+    );
+  return (
+    <div className="rounded-xl border border-dashed border-line px-3 py-2" data-testid="confused-notes">
+      <p className="mb-1 text-[11px] font-bold text-subtle">💭 헷갈렸던 표현</p>
+      {list}
+    </div>
+  );
+}
+
+function ConfusedRow({ q }: { q: SentenceQuestion }) {
+  const first = q.answerKo.split(/(?<=[.!?。])\s|(?<=요\.)\s/)[0];
+  return (
+    <li className="text-xs leading-relaxed text-muted" data-testid="confused-row">
+      {q.mine ? (
+        <>
+          <span className="en text-[13px] font-semibold text-ink">{q.mine.en}</span> <b className={VERDICT_TEXT[q.mine.verdict]}>· {VERDICT_LABEL[q.mine.verdict]}</b>
+          {q.mine.noteKo && <span className="block">{q.mine.noteKo}</span>}
+        </>
+      ) : (
+        <>
+          <span className="font-semibold text-ink">Q. {q.question}</span>
+          <span className="block">{first}</span>
+        </>
+      )}
+      {q.alternatives[0] && (
+        <span className="block">
+          다른 표현: <span className="en">{q.alternatives.map((a) => a.en).join(' / ')}</span>
+        </span>
+      )}
+    </li>
+  );
+}

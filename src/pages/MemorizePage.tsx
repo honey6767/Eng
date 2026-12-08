@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { contentStore, mistakeStore, repos } from '@/repositories';
 import { syncMistakeLines } from '@/services/bookmarks';
@@ -15,6 +15,8 @@ import { toDateKey } from '@/utils/date';
 import { STEP_NAMES } from '@/utils/labels';
 import { wordsOf } from '@/utils/chunkMatch';
 import { useUseful } from '@/components/dialogue/UsefulPanel';
+import { AskPanel } from '@/components/questions/AskPanel';
+import type { AskContext } from '@/services/questions';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -46,6 +48,9 @@ export function MemorizePage() {
   const [revealAll, setRevealAll] = useState(false);
   /** 이번 단계에서 '틀림' 표시한 표현 (키: 표현) — 표시하는 순간 보관함에 담고, 다시 누르면 되돌린다 */
   const [marks, setMarks] = useState<Map<string, { id: string; previous: MistakeItem | null; label: string }>>(new Map());
+  /** 💬 AI에게 물어볼 줄 (오른쪽 패널) */
+  const [askLine, setAskLine] = useState<string | null>(null);
+  const askRef = useRef<HTMLDivElement>(null);
 
   // 저장된 진도·빈칸 양으로 시작
   useEffect(() => {
@@ -104,6 +109,18 @@ export function MemorizePage() {
     if (target.kind === 'line') void syncMistakeLines({ userAction: true }).catch(() => undefined);
   };
   const canMark = step >= 2;
+  const askContext = ((): AskContext | null => {
+    const i = dialogue.lines.findIndex((l) => l.id === askLine);
+    if (i < 0) return null;
+    const textOf = (n: number) => dialogue.lines[n].segments.map((s) => s.text).join(' ');
+    const around = [i - 1, i, i + 1].filter((n) => n >= 0 && n < dialogue.lines.length).map((n) => `${dialogue.lines[n].speaker}: ${textOf(n)}`);
+    return { sentenceEn: textOf(i), sentenceKo: dialogue.lines[i].korean ?? '', contextEn: around.join(' / '), dialogueId: dialogue.id, dialogueTitle: dialogue.title, lineIds: [dialogue.lines[i].id] };
+  })();
+  const openAsk = (lineId: string) => {
+    setAskLine(lineId);
+    // 좁은 화면에서는 패널이 아래에 있으니 그쪽으로
+    if (window.matchMedia('(max-width: 767px)').matches) requestAnimationFrame(() => askRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   const numberOf = new Map(data.sentences.map((s) => [s.id, s.aiNumber ?? s.order]));
 
   const save = async (patch: Partial<DialogueProgress>) => {
@@ -224,7 +241,8 @@ export function MemorizePage() {
         </p>
       </Card>
 
-      <Card className="p-4 sm:p-5">
+      <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_300px] lg:grid-cols-[minmax(0,1fr)_330px]">
+      <Card className="min-w-0 p-4 sm:p-5">
         <ol className="flex flex-col gap-3" data-testid="memorize-lines">
           {dialogue.lines.map((line) => {
             const en = line.segments.map((s) => s.text).join(' ');
@@ -237,7 +255,7 @@ export function MemorizePage() {
             return (
               <li key={line.id} className={`flex items-start gap-2.5 ${isA ? '' : 'flex-row-reverse'}`} data-bm-line={line.id} data-bm-ko={line.korean} data-bm-dialogue={dialogue.id} data-bm-title={dialogue.title}>
                 <span className={`mt-1 grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold text-white ${isA ? 'bg-brand' : 'bg-ink/80'}`}>{line.speaker}</span>
-                <div className={`max-w-[88%] rounded-2xl px-4 py-3 ${isA ? 'rounded-tl-md bg-brand-soft' : 'rounded-tr-md border border-line bg-surface'}`}>
+                <div className={`max-w-[88%] rounded-2xl px-4 py-3 ${isA ? 'rounded-tl-md bg-brand-soft' : 'rounded-tr-md border border-line bg-surface'} ${askLine === line.id ? 'ring-2 ring-info' : ''}`}>
                   {line.sourceSentenceId && numberOf.has(line.sourceSentenceId) && <p className="mb-1 text-[11px] font-bold text-brand">원문 {numberOf.get(line.sourceSentenceId)}번 문장</p>}
                   {step === 5 && !lineOpen ? (
                     <button type="button" className="en text-left text-[15px] text-subtle underline decoration-dotted" onClick={() => setRevealed(new Set([...revealed, `${line.id}:all`]))} data-testid="line-hidden">
@@ -292,23 +310,38 @@ export function MemorizePage() {
                     </p>
                   )}
                   {(korean || step === 5) && <p className="mt-1.5 text-[14.5px] leading-relaxed text-muted">{line.korean}</p>}
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => (askLine === line.id ? setAskLine(null) : openAsk(line.id))}
+                    data-testid="ask-line"
+                    aria-pressed={askLine === line.id}
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${askLine === line.id ? 'bg-info text-white' : 'border border-line text-subtle hover:text-info'}`}
+                  >
+                    💬 질문
+                  </button>
                   {step >= 4 && (step === 4 || lineOpen) && (
                     <button
                       type="button"
                       onClick={() => void toggleMark(line.id, wholeLineTarget(line))}
                       data-testid="mark-line"
                       aria-pressed={marks.has(targetKey(wholeLineTarget(line)))}
-                      className={`mt-1.5 rounded-full px-2.5 py-0.5 text-xs font-bold ${marks.has(targetKey(wholeLineTarget(line))) ? 'bg-danger text-white' : 'border border-line text-subtle hover:text-danger'}`}
+                      className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${marks.has(targetKey(wholeLineTarget(line))) ? 'bg-danger text-white' : 'border border-line text-subtle hover:text-danger'}`}
                     >
                       {marks.has(targetKey(wholeLineTarget(line))) ? '✗ 이 줄 틀림 (취소)' : '✗ 이 줄 틀렸어요'}
                     </button>
                   )}
+                  </div>
                 </div>
               </li>
             );
           })}
         </ol>
       </Card>
+      <div ref={askRef} className="min-w-0 scroll-mt-20 md:sticky md:top-4 md:self-start md:max-h-[calc(100dvh-2rem)] md:overflow-y-auto">
+        <AskPanel selected={askContext} onClear={() => setAskLine(null)} />
+      </div>
+      </div>
 
       {marks.size > 0 && (
         <Card className="flex flex-wrap items-center gap-2 border-danger/30 bg-danger-soft/40 p-3.5 text-sm" data-testid="marked-summary">

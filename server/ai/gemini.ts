@@ -10,7 +10,7 @@
  */
 
 import type { AiTaskRequest } from '../../src/types/aiApi.ts';
-import { buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
+import { buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
@@ -132,6 +132,7 @@ export function createBodyFor(model: string, input: AiTaskRequest) {
   if (input.task === 'phrases') return buildTextCreateBody(model, buildPhrasesPrompt(input), PHRASES_SCHEMA);
   if (input.task === 'bmexamples') return buildTextCreateBody(model, buildBmExamplesPrompt(input), BMEXAMPLES_SCHEMA);
   if (input.task === 'sentcheck') return buildTextCreateBody(model, buildSentCheckPrompt(input), SENTCHECK_SCHEMA);
+  if (input.task === 'ask') return buildTextCreateBody(model, buildAskPrompt(input), ASK_SCHEMA);
   if (input.task === 'daysentences') return buildCreateBody(model, input.videoId, input.durationSec, buildDaySentencesPrompt(input), DAYSENTENCES_SCHEMA);
   return buildCreateBody(model, input.videoId, input.durationSec);
 }

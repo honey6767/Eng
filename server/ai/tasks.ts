@@ -13,6 +13,8 @@ import {
   type AiDaySentencesRequest,
   BMEXAMPLES_LIMITS,
   SENTCHECK_LIMITS,
+  ASK_LIMITS,
+  type AiAskRequest,
   type AiBmExamplesRequest,
   type AiSentCheckRequest,
 } from '../../src/types/aiApi.ts';
@@ -27,11 +29,12 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - daysentences: Day 1~100 영상 주소 → 영상이 번호와 함께 가르친 영어 문장 (문장만, 대화문은 만들지 않음)
  * - bmexamples: 북마크 문장 → 그 문장이 잘 쓰이는 상황 예문 2개씩 (여러 문장을 한 번에)
  * - sentcheck: 배운 표현으로 쓴 내 문장 → 자연스러운지 짧은 피드백
+ * - ask: 대화문 한 줄에 대한 사용자 질문 → 한국어 답 + 내가 생각한 문장 판정 + 다른 표현
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask';
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
 export const isVideoTask = (r: AiTaskRequest): r is AiExtractRequest | AiDaySentencesRequest => taskOf(r) === 'extract' || taskOf(r) === 'daysentences';
 export const taskOf = (r: AiTaskRequest): TaskKind => r.task ?? 'extract';
@@ -104,6 +107,11 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     const L = SENTCHECK_LIMITS;
     if (!str(r.expression, L.expressionChars) || !str(r.meaningKo, L.meaningChars, 0) || !str(r.sentence, L.sentenceChars, 2)) return null;
     return { task: 'sentcheck', expression: r.expression, meaningKo: r.meaningKo, sentence: r.sentence, promptVersion: r.promptVersion } satisfies AiSentCheckRequest;
+  }
+  if (r.task === 'ask') {
+    const L = ASK_LIMITS;
+    if (!str(r.sentenceEn, L.sentenceChars) || !str(r.sentenceKo, L.koChars, 0) || !str(r.contextEn, L.contextChars, 0) || !str(r.question, L.questionChars, 2)) return null;
+    return { task: 'ask', sentenceEn: r.sentenceEn, sentenceKo: r.sentenceKo, contextEn: r.contextEn, question: r.question, promptVersion: r.promptVersion } satisfies AiAskRequest;
   }
   if (r.task === 'daypack') {
     const L = DAYPACK_LIMITS;
@@ -438,6 +446,38 @@ export function buildSentCheckPrompt(r: AiSentCheckRequest): string {
 - usesExpression: 배운 표현(또는 자연스러운 활용형)을 알맞은 뜻으로 썼으면 true
 - corrected: 고친 문장 한 개. 학습자의 뜻과 단어를 최대한 살리고 꼭 필요한 곳만 고칩니다. 고칠 곳이 없으면 학습자 문장 그대로
 - feedbackKo: 한국어 1~2문장. 무엇을 왜 고쳤는지, 또는 잘한 점. 어려운 문법 용어는 피합니다.`;
+}
+
+export const ASK_SCHEMA = {
+  type: 'object',
+  properties: {
+    answerKo: { type: 'string' },
+    mine: {
+      type: 'object',
+      properties: { en: { type: 'string' }, verdict: { type: 'string' }, noteKo: { type: 'string' } },
+      required: ['en', 'verdict', 'noteKo'],
+    },
+    alternatives: { type: 'array', items: { type: 'object', properties: { en: { type: 'string' }, ko: { type: 'string' }, noteKo: { type: 'string' } }, required: ['en', 'ko', 'noteKo'] } },
+  },
+  required: ['answerKo', 'mine', 'alternatives'],
+} as const;
+
+export function buildAskPrompt(r: AiAskRequest): string {
+  return `당신은 한국인 학습자를 돕는 친절한 영어 회화 튜터입니다. 학습자가 외우고 있는 대화문의 한 줄에 대해 질문했습니다. 원어민 감각으로 솔직하게, 짧고 쉽게 답해 주세요.
+
+[대화문 줄] ${r.sentenceEn}
+[뜻] ${r.sentenceKo || '(없음)'}
+[앞뒤 대화] ${r.contextEn || '(없음)'}
+[학습자 질문] ${r.question}
+
+규칙:
+- answerKo: 질문에 대한 한국어 답 2~5문장. 표현은 정답이 하나가 아니라는 점을 기억하고, 원어민이 실제로 얼마나 자주·어떤 느낌으로 쓰는지 알려 줍니다. 어려운 문법 용어는 피합니다.
+- mine: 학습자가 질문에서 "이렇게 말해도 되나" 하고 직접 떠올린 영어 문장(또는 표현)이 있으면 그 판정. 없으면 en을 빈 문자열, verdict는 ok, noteKo는 빈 문자열로.
+  - en: 학습자가 쓴 영어 그대로 (고치지 않음)
+  - verdict: common = 원어민이 이 상황에서 아주 흔히 씀 / ok = 말은 되지만 덜 흔하거나 느낌이 조금 다름 / awkward = 어색하거나 틀림
+  - noteKo: 원래 문장과 무엇이 다른지(느낌·격식·상황) 한 줄. awkward면 어떻게 고치면 되는지도.
+- alternatives: 이 상황에서 원어민이 자주 쓰는 다른 표현 0~3개 (원래 문장·학습자 문장과 다른 것만). en: 짧은 회화체 / ko: 뜻 / noteKo: 느낌 한 줄
+- 질문이 영어와 관계없으면 answerKo에 정중히 짧게 답하고 alternatives는 빈 배열로.`;
 }
 
 export function buildTextCreateBody(model: string, prompt: string, schema: unknown) {

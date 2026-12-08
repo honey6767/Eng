@@ -163,6 +163,24 @@ export interface AiSentCheckRequest {
   promptVersion: string;
 }
 
+/**
+ * 문장에 대해 AI에게 묻기 — 암기 화면 오른쪽 패널에서 사용자가 질문을 보낼 때만 1회.
+ * 예: "I'm dying for a coffee라고 해도 돼요?" → 답 + 내가 생각한 문장 판정 + 다른 자연스러운 표현
+ */
+export const AI_ASK_PROMPT_VERSION = 'ak1';
+export const ASK_LIMITS = { sentenceChars: 400, koChars: 600, contextChars: 1200, questionChars: 400 } as const;
+
+export interface AiAskRequest {
+  task: 'ask';
+  /** 질문하는 대화문 줄 (영어·한국어) */
+  sentenceEn: string;
+  sentenceKo: string;
+  /** 앞뒤 줄 (상황 파악용, 없으면 빈 문자열) */
+  contextEn: string;
+  question: string;
+  promptVersion: string;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -180,9 +198,11 @@ export interface AiUsageResponse {
   phrases: { used: number };
   /** 북마크 예문·내 문장 봐 주기 (예전 서버는 없음) */
   coach?: { used: number };
+  /** 문장 질문 (예전 서버는 없음) */
+  ask?: { used: number };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

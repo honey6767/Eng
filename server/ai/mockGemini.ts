@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -174,6 +174,20 @@ export function mockSentCheck(r: AiSentCheckRequest) {
   return { natural: fixed === r.sentence, usesExpression: uses, corrected: fixed, feedbackKo: fixed === r.sentence ? '자연스러워요. 표현을 잘 살렸어요.' : '문장 첫 글자 I는 대문자로 써요.' };
 }
 
+/** 문장 질문 — 질문 속 영어(4글자 이상 단어가 든 부분)를 내 문장으로 보고, 'gonna'가 있으면 ok, 'i '로 시작하면 awkward */
+export function mockAsk(r: AiAskRequest) {
+  const mine = (r.question.match(/[A-Za-z][A-Za-z' ,.?!-]{3,}[A-Za-z.?!]/)?.[0] ?? '').trim();
+  const verdict = !mine ? 'ok' : /^i /.test(mine) ? 'awkward' : /gonna/i.test(mine) ? 'ok' : 'common';
+  return {
+    answerKo: mine ? `'${mine}'도 쓸 수 있어요. 원래 문장 '${r.sentenceEn}'과 뜻은 비슷해요.` : `'${r.sentenceEn}'은 친구 사이에 자주 쓰는 편한 말이에요.`,
+    mine: { en: mine, verdict, noteKo: mine ? (verdict === 'awkward' ? '문장 첫 글자 I는 대문자로 써요.' : '조금 더 가벼운 느낌이에요.') : '' },
+    alternatives: [
+      { en: 'I could go for a coffee.', ko: '커피 한잔하고 싶다.', noteKo: '가볍게 원할 때' },
+      { en: r.sentenceEn, ko: '원래 문장 (앱이 빼야 함)', noteKo: '' },
+    ],
+  };
+}
+
 export function mockUsefulPhrases(lines: string[], exclude: string[]) {
   const text = lines.join('\n').toLowerCase();
   const out = MOCK_USEFUL.filter((p) => p.forms.some((f) => text.includes(f.toLowerCase())) && !exclude.some((x) => p.base.toLowerCase().includes(x.toLowerCase())))
@@ -231,10 +245,10 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         else jobs.set(id, { videoId: 'daysentences', durationSec: 0, polls: 0, text: JSON.stringify(mockDaySentencesResult(input.videoId, input.durationSec)) });
         return { kind: 'created', interactionId: id, status: 'in_progress' };
       }
-      if (input.task === 'bmexamples' || input.task === 'sentcheck') {
+      if (input.task === 'bmexamples' || input.task === 'sentcheck' || input.task === 'ask') {
         createCalls.push(input.task);
         const id = `mock-interaction-${++seq}-${input.task}`;
-        const text = JSON.stringify(input.task === 'bmexamples' ? mockBmExamples(input) : mockSentCheck(input));
+        const text = JSON.stringify(input.task === 'bmexamples' ? mockBmExamples(input) : input.task === 'ask' ? mockAsk(input) : mockSentCheck(input));
         jobs.set(id, { videoId: input.task, durationSec: 0, polls: 0, text });
         return { kind: 'created', interactionId: id, status: 'in_progress' };
       }
