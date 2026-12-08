@@ -72,3 +72,48 @@ describe('장부: content·dialogue도 식별자당 생성 1회, 요청 수만 �
     expect(g.createCalls).toEqual(['dialogue']);
   });
 });
+
+describe('북마크 예문(bmexamples)·내 문장 봐 주기(sentcheck)', () => {
+  const bx = { task: 'bmexamples', promptVersion: 'bx1', items: [{ ref: 'bm|could really use a coffee', text: 'could really use a coffee', contextEn: 'I could really use a coffee.', contextKo: '커피가 정말 필요해.' }] };
+  const sc = { task: 'sentcheck', promptVersion: 'sc1', expression: 'could really use', meaningKo: '정말 필요해', sentence: 'i could really use a nap' };
+
+  it('요청 검사: 개수·길이·중복 ref·빈 문장 거절, 텍스트만 보낸다', () => {
+    expect(validateTaskRequest(bx)).toEqual(bx);
+    expect(validateTaskRequest(sc)).toEqual(sc);
+    expect(validateTaskRequest({ ...bx, items: [] })).toBeNull();
+    expect(validateTaskRequest({ ...bx, items: Array.from({ length: 11 }, (_, i) => ({ ...bx.items[0], ref: `r${i}` })) })).toBeNull();
+    expect(validateTaskRequest({ ...bx, items: [bx.items[0], bx.items[0]] })).toBeNull();
+    expect(validateTaskRequest({ ...bx, items: [{ ...bx.items[0], text: 'x'.repeat(401) }] })).toBeNull();
+    expect(validateTaskRequest({ ...sc, sentence: ' ' })).toBeNull();
+    expect(validateTaskRequest({ ...sc, sentence: 'x'.repeat(401) })).toBeNull();
+    for (const b of [bx, sc]) {
+      const body = createBodyFor('gemini-x', validateTaskRequest(b)!) as { input: { type: string }[] };
+      expect(body.input.every((i) => i.type === 'text')).toBe(true);
+    }
+    const p = JSON.stringify(createBodyFor('gemini-x', validateTaskRequest(bx)!));
+    expect(p).toContain('could really use a coffee');
+    expect(p).toContain('2개');
+  });
+
+  it('장부: 요청 수만 세고, 같은 내용은 보관 결과 재사용 · 사용량에 따로 표시', async () => {
+    const store = memoryLedgerStore();
+    const g = createMockGemini();
+    const deps = { store, gemini: g, caps: { ...DEFAULT_AI_CAPS, minGapMs: 0 }, now: () => Date.parse('2026-12-08T10:00:00Z') };
+    for (const [i, body] of [bx, sc].entries()) {
+      const key = `3333333${i}-3333-4333-8333-333333333333`;
+      let r = await handleAiExtract({ idempotencyKey: key, body: { ...body, origin: 'user' } }, deps);
+      for (let n = 0; n < 3 && r.body.state !== 'succeeded'; n++) r = await handleAiExtract({ idempotencyKey: key, body: { ...body, origin: 'user' } }, deps);
+      expect(r.body.state).toBe('succeeded');
+      const out = JSON.parse((r.body as { resultText: string }).resultText);
+      if (body === bx) expect(out.items[0].examples).toHaveLength(2);
+      else expect(out).toMatchObject({ natural: false, corrected: 'I could really use a nap' });
+    }
+    expect(g.createCalls).toEqual(['bmexamples', 'sentcheck']);
+    expect(store.getUsage('2026-12-08')).toMatchObject({ videoSec: 0, requests: 2 });
+    const again = await handleAiExtract({ idempotencyKey: '44444444-4444-4444-8444-444444444444', body: sc }, deps);
+    expect(again.body.state).toBe('succeeded');
+    expect(g.createCalls).toHaveLength(2);
+    const { readUsage } = await import('./extractHandler.ts');
+    expect(readUsage(store, DEFAULT_AI_CAPS, Date.parse('2026-12-08T10:00:00Z')).coach).toEqual({ used: 2 });
+  });
+});

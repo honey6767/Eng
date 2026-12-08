@@ -134,6 +134,33 @@ export interface AiDaySentencesRequest {
   variant?: number;
 }
 
+/**
+ * 북마크 문장의 '잘 쓰이는 상황 예문' 2개씩 — 저장한 북마크 여러 개를 한 번에 (요청 1회로 최대 10문장).
+ * 고른 영어와 그 줄의 영어·뜻만 보낸다. 같은 내용이면 서버에 보관된 결과를 다시 쓴다.
+ */
+export const AI_BMEXAMPLES_PROMPT_VERSION = 'bx1';
+export const BMEXAMPLES_LIMITS = { maxItems: 10, textChars: 400, contextChars: 600, refChars: 160 } as const;
+
+export interface AiBmExamplesRequest {
+  task: 'bmexamples';
+  items: { ref: string; text: string; contextEn: string; contextKo: string }[];
+  promptVersion: string;
+}
+
+/**
+ * 배운 표현으로 쓴 내 문장 — 자연스러운지 짧게 봐 주기. 사용자가 누를 때만 1회.
+ */
+export const AI_SENTCHECK_PROMPT_VERSION = 'sc1';
+export const SENTCHECK_LIMITS = { expressionChars: 400, meaningChars: 600, sentenceChars: 400 } as const;
+
+export interface AiSentCheckRequest {
+  task: 'sentcheck';
+  expression: string;
+  meaningKo: string;
+  sentence: string;
+  promptVersion: string;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -149,9 +176,11 @@ export interface AiUsageResponse {
   /** 다음 초기화 시각 (태평양 자정) */
   resetAt: string;
   phrases: { used: number };
+  /** 북마크 예문·내 문장 봐 주기 (예전 서버는 없음) */
+  coach?: { used: number };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

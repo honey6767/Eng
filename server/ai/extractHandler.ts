@@ -226,7 +226,7 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
   const workKey = workKeyOf(bodyHash);
   // 영상 주소를 보내는 작업(자막 추출·Day 번호 문장 찾기)만 영상 분량을 쓴다. 문장·Chunk·대화문은 텍스트만 보내므로 요청 수만 센다
   const videoTask = isVideoTask(req);
-  const ledgerVideoId = req.task === 'dialogue' ? 'dialogue' : req.task === 'phrases' ? 'phrases' : req.videoId;
+  const ledgerVideoId = req.task === 'dialogue' || req.task === 'phrases' || req.task === 'bmexamples' || req.task === 'sentcheck' ? req.task : req.videoId;
   const videoSec = videoTask ? req.durationSec : 0;
   const { store, caps } = deps;
 
@@ -353,7 +353,7 @@ async function poll(row: LedgerRow, deps: ExtractDeps): Promise<ExtractResult> {
       next = { ...cur, state: 'failed', consumed: false, failureCode: 'gemini_quota', failureMessage: `${failureMessage} — Gemini 하루 한도를 넘었어요. 태평양 시간 자정(한국 시간 오후 4~5시) 이후 이어서 해요.`.slice(0, 1000), usageJson: r.detail?.usage ? JSON.stringify(r.detail.usage) : cur.usageJson, updatedAt: t };
     } else next = { ...cur, state: 'failed', consumed: true, failureCode: 'gemini_failed', failureMessage, usageJson: r.detail?.usage ? JSON.stringify(r.detail.usage) : cur.usageJson, updatedAt: t };
     // 실시간 로그(wrangler tail)에서만 보이는 한 줄 — 키·지시문·결과 내용은 넣지 않는다
-    console.warn(JSON.stringify({ event: next.failureCode, task: row.videoId === 'dialogue' || row.videoId === 'phrases' ? row.videoId : 'video', status: r.detail?.status ?? r.status, errors: r.detail?.errors?.map((e) => e.code) ?? [], elapsedSec: Math.round((t - cur.updatedAt) / 1000) }));
+    console.warn(JSON.stringify({ event: next.failureCode, task: ['dialogue', 'phrases', 'bmexamples', 'sentcheck'].includes(row.videoId) ? row.videoId : 'video', status: r.detail?.status ?? r.status, errors: r.detail?.errors?.map((e) => e.code) ?? [], elapsedSec: Math.round((t - cur.updatedAt) / 1000) }));
   }
   deps.store.put(next);
   return respond(next);
@@ -395,5 +395,6 @@ export function readUsage(store: LedgerStore, caps: AiCaps, now = Date.now()): A
     auto: { used: store.getUsage(autoKey(date)).requests, cap: caps.dailyAutoRequests ?? caps.dailyRequests },
     resetAt: nextPacificMidnight(now),
     phrases: { used: store.countCounted('phrases', date) },
+    coach: { used: store.countCounted('bmexamples', date) + store.countCounted('sentcheck', date) },
   };
 }

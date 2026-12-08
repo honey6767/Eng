@@ -11,6 +11,10 @@ import {
   PHRASES_LIMITS,
   type AiPhrasesRequest,
   type AiDaySentencesRequest,
+  BMEXAMPLES_LIMITS,
+  SENTCHECK_LIMITS,
+  type AiBmExamplesRequest,
+  type AiSentCheckRequest,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -21,11 +25,13 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - content : 저장된 자막 텍스트 → 원문 문장 + 문장 속 Chunk (영상은 다시 보내지 않음)
  * - dialogue: 사용자가 고른 여러 Day의 Chunk → 통합 실전 대화문
  * - daysentences: Day 1~100 영상 주소 → 영상이 번호와 함께 가르친 영어 문장 (문장만, 대화문은 만들지 않음)
+ * - bmexamples: 북마크 문장 → 그 문장이 잘 쓰이는 상황 예문 2개씩 (여러 문장을 한 번에)
+ * - sentcheck: 배운 표현으로 쓴 내 문장 → 자연스러운지 짧은 피드백
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck';
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
 export const isVideoTask = (r: AiTaskRequest): r is AiExtractRequest | AiDaySentencesRequest => taskOf(r) === 'extract' || taskOf(r) === 'daysentences';
 export const taskOf = (r: AiTaskRequest): TaskKind => r.task ?? 'extract';
@@ -78,6 +84,25 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     if (!lines.every((x) => x && (x.speaker === 'A' || x.speaker === 'B') && str(x.en, L.lineChars))) return null;
     if (!Array.isArray(r.exclude) || r.exclude.length > L.maxExclude || !r.exclude.every((x) => str(x, L.excludeChars))) return null;
     return { task: 'phrases', dialogueId: r.dialogueId, lines: lines.map((x) => ({ speaker: x.speaker as 'A' | 'B', en: x.en as string })), exclude: r.exclude as string[], promptVersion: r.promptVersion as string } satisfies AiPhrasesRequest;
+  }
+  if (r.task === 'bmexamples') {
+    const L = BMEXAMPLES_LIMITS;
+    if (!Array.isArray(r.items) || r.items.length < 1 || r.items.length > L.maxItems) return null;
+    const items = [];
+    const refs = new Set<string>();
+    for (const x of r.items as Record<string, unknown>[]) {
+      if (!x || typeof x !== 'object') return null;
+      if (typeof x.ref !== 'string' || x.ref.length < 1 || x.ref.length > L.refChars || refs.has(x.ref)) return null;
+      if (!str(x.text, L.textChars) || !str(x.contextEn, L.contextChars, 0) || !str(x.contextKo, L.contextChars, 0)) return null;
+      refs.add(x.ref);
+      items.push({ ref: x.ref, text: x.text, contextEn: x.contextEn, contextKo: x.contextKo });
+    }
+    return { task: 'bmexamples', items, promptVersion: r.promptVersion } satisfies AiBmExamplesRequest;
+  }
+  if (r.task === 'sentcheck') {
+    const L = SENTCHECK_LIMITS;
+    if (!str(r.expression, L.expressionChars) || !str(r.meaningKo, L.meaningChars, 0) || !str(r.sentence, L.sentenceChars, 2)) return null;
+    return { task: 'sentcheck', expression: r.expression, meaningKo: r.meaningKo, sentence: r.sentence, promptVersion: r.promptVersion } satisfies AiSentCheckRequest;
   }
   if (r.task === 'daypack') {
     const L = DAYPACK_LIMITS;
@@ -327,6 +352,74 @@ ${USEFUL_RULES}
 
 [Chunk 목록]
 ${list}`;
+}
+
+// ─────────────────────────────────────────────
+// bmexamples / sentcheck — 북마크 문장 아웃풋 연습 (텍스트만)
+// ─────────────────────────────────────────────
+
+export const BMEXAMPLES_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          ref: { type: 'string' },
+          examples: {
+            type: 'array',
+            items: { type: 'object', properties: { situationKo: { type: 'string' }, en: { type: 'string' }, ko: { type: 'string' } }, required: ['situationKo', 'en', 'ko'] },
+          },
+        },
+        required: ['ref', 'examples'],
+      },
+    },
+  },
+  required: ['items'],
+} as const;
+
+export function buildBmExamplesPrompt(r: AiBmExamplesRequest): string {
+  const list = r.items
+    .map((x, i) => `${i + 1}. ref: ${x.ref}\n   고른 표현: ${x.text}\n   원래 문장: ${x.contextEn || x.text}\n   원래 뜻: ${x.contextKo || '(없음)'}`)
+    .join('\n');
+  return `당신은 한국인 학습자를 돕는 영어 회화 튜터입니다. 학습자가 대화문에서 외우려고 고른 영어 표현마다, 그 표현이 실제로 잘 쓰이는 **다른 상황**의 예문을 정확히 2개씩 만들어 주세요.
+
+[고른 표현]
+${list}
+
+규칙:
+- 각 ref마다 examples 2개. ref는 그대로 돌려줍니다.
+- 두 예문은 서로 다른 일상 상황(예: 회사, 친구, 가게, 여행, 집)이어야 하고, 원래 문장과 같은 상황은 피합니다.
+- 고른 표현(핵심 부분)을 그대로 또는 자연스러운 활용형(시제·인칭 변화)으로 꼭 넣습니다. 문장 전체를 골랐다면 그 문장의 핵심 패턴을 살립니다.
+- en: 원어민이 실제로 말하는 짧고 자연스러운 회화체 한 문장 (20단어 이하)
+- ko: en의 자연스러운 한국어 뜻
+- situationKo: 어떤 상황인지 한국어로 짧게 (예: "회의가 길어져 지친 동료에게")`;
+}
+
+export const SENTCHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    natural: { type: 'boolean' },
+    usesExpression: { type: 'boolean' },
+    corrected: { type: 'string' },
+    feedbackKo: { type: 'string' },
+  },
+  required: ['natural', 'usesExpression', 'corrected', 'feedbackKo'],
+} as const;
+
+export function buildSentCheckPrompt(r: AiSentCheckRequest): string {
+  return `당신은 한국인 학습자를 돕는 친절한 영어 회화 튜터입니다. 학습자가 배운 표현을 넣어 자기 이야기를 영어 한 문장으로 썼습니다. 짧게 봐 주세요.
+
+[배운 표현] ${r.expression}
+[표현이 나온 문장의 뜻] ${r.meaningKo || '(없음)'}
+[학습자 문장] ${r.sentence}
+
+규칙:
+- natural: 문법과 표현이 원어민에게 자연스러우면 true (사소한 문장부호·대소문자는 무시)
+- usesExpression: 배운 표현(또는 자연스러운 활용형)을 알맞은 뜻으로 썼으면 true
+- corrected: 고친 문장 한 개. 학습자의 뜻과 단어를 최대한 살리고 꼭 필요한 곳만 고칩니다. 고칠 곳이 없으면 학습자 문장 그대로
+- feedbackKo: 한국어 1~2문장. 무엇을 왜 고쳤는지, 또는 잘한 점. 어려운 문법 용어는 피합니다.`;
 }
 
 export function buildTextCreateBody(model: string, prompt: string, schema: unknown) {

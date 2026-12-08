@@ -15,6 +15,8 @@ import { normKey } from './mistakeStore';
  */
 
 export const BOOKMARKS_KEY = 'reviewBookmarks';
+/** 북마크별 상황 예문 (Gemini) — 복습 기록과 따로 저장해서, 예문이 늦게 도착해도 다른 기기의 복습 평가를 덮지 않는다 */
+export const BOOKMARK_EXAMPLES_KEY = 'bookmarkExamples';
 export const BOOKMARK_TEXT_MAX = 400;
 
 export type BookmarkLevel = 1 | 2;
@@ -44,6 +46,20 @@ export interface BookmarkBox {
   items: Record<string, BookmarkItem>;
 }
 
+export interface BookmarkExample {
+  /** 어떤 상황인지 (한국어) */
+  situationKo: string;
+  en: string;
+  ko: string;
+}
+
+export interface BookmarkExampleEntry {
+  id: string;
+  examples: BookmarkExample[];
+  requestId: string;
+  updatedAt: string;
+}
+
 export type BookmarkInput = Pick<BookmarkItem, 'text' | 'contextEn' | 'contextKo' | 'start' | 'dialogueId' | 'dialogueTitle' | 'lineIds'>;
 
 export const bookmarkIdOf = (text: string) => `bm|${normKey(text)}`;
@@ -55,8 +71,12 @@ export interface BookmarkStore {
   add(input: BookmarkInput): Promise<{ id: string; result: 'added' | 'exists' }>;
   /** 방금 저장한 것 취소 */
   undoAdd(id: string): Promise<void>;
-  rate(id: string, rating: Rating): Promise<BookmarkItem | null>;
+  /** keepLevel: 표현을 보고 쓰는 연습(내 문장 만들기)은 단계를 바꾸지 않고 복습 간격만 */
+  rate(id: string, rating: Rating, opts?: { keepLevel?: boolean }): Promise<BookmarkItem | null>;
   remove(id: string): Promise<void>;
+  /** 북마크 id → 상황 예문 */
+  examples(): Promise<Record<string, BookmarkExample[]>>;
+  setExamples(map: Record<string, BookmarkExample[]>, requestId: string): Promise<void>;
 }
 
 /** 평가 → 다음 단계 (순수 함수) */
@@ -120,11 +140,11 @@ export function createBookmarkStore(db: StudyDatabase, now: () => Date = () => n
         const it = box.items[id];
         if (it) box.items[id] = { ...it, removedAt: t.toISOString(), updatedAt: t.toISOString() };
       }),
-    rate: (id, rating) =>
+    rate: (id, rating, opts) =>
       update((box, t) => {
         const it = box.items[id];
         if (!it || it.removedAt) return null;
-        const next: BookmarkItem = { ...it, review: applyRating(it.review, rating, t), level: nextLevel(it.level, rating), updatedAt: t.toISOString() };
+        const next: BookmarkItem = { ...it, review: applyRating(it.review, rating, t), level: opts?.keepLevel ? it.level : nextLevel(it.level, rating), updatedAt: t.toISOString() };
         box.items[id] = next;
         return next;
       }),
@@ -132,6 +152,20 @@ export function createBookmarkStore(db: StudyDatabase, now: () => Date = () => n
       update((box, t) => {
         const it = box.items[id];
         if (it) box.items[id] = { ...it, removedAt: t.toISOString(), updatedAt: t.toISOString() };
+      }),
+    async examples() {
+      const v = (await db.appMeta.get(BOOKMARK_EXAMPLES_KEY))?.value as { items?: Record<string, BookmarkExampleEntry> } | undefined;
+      const out: Record<string, BookmarkExample[]> = {};
+      for (const [id, e] of Object.entries(v?.items ?? {})) if (e?.examples?.length) out[id] = e.examples;
+      return out;
+    },
+    setExamples: (map, requestId) =>
+      db.transaction('rw', db.appMeta, async () => {
+        const v = (await db.appMeta.get(BOOKMARK_EXAMPLES_KEY))?.value as { items?: Record<string, BookmarkExampleEntry> } | undefined;
+        const items = { ...(v?.items ?? {}) };
+        const iso = now().toISOString();
+        for (const [id, examples] of Object.entries(map)) if (examples.length) items[id] = { id, examples, requestId, updatedAt: iso };
+        await db.appMeta.put({ key: BOOKMARK_EXAMPLES_KEY, value: { version: 1, items } });
       }),
   };
 }

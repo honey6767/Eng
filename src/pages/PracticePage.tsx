@@ -28,7 +28,7 @@ interface Loaded {
   openMistakes: Set<string>;
 }
 
-type Grade = 'right' | 'wrong';
+export type Grade = 'right' | 'wrong';
 
 export function PracticePage() {
   const [params] = useSearchParams();
@@ -138,7 +138,7 @@ function Highlighted({ text, spans }: { text: string; spans: [number, number][] 
   return <>{out}</>;
 }
 
-function QuestionCard({ q, no, total, wasWrong, onGraded }: { q: PracticeQuestion; no: number; total: number; wasWrong: boolean; onGraded: (g: Grade) => void }) {
+export function QuestionCard({ q, no, total, wasWrong, onGraded }: { q: PracticeQuestion; no: number; total: number; wasWrong: boolean; onGraded: (g: Grade) => void }) {
   const [mine, setMine] = useState('');
   const [hint, setHint] = useState(false);
   const [check, setCheck] = useState<AnswerCheck | null>(null);

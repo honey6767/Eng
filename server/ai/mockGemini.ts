@@ -1,4 +1,4 @@
-import type { AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -152,6 +152,26 @@ const MOCK_USEFUL: { base: string; forms: string[]; category: string; meaningKo:
   { base: "I'm so ready for", forms: ["I'm so ready for"], category: 'pattern', meaningKo: '~할 준비가 완전히 됐어', pattern: "I'm so ready for + 명사", slotNote: '명사 자리: 기다리던 것', swapExamples: [{ en: "I'm so ready for the weekend", ko: '주말이 너무 기다려져', note: '' }, { en: "I'm so ready for", ko: '(패턴에 안 맞는 예)', note: '' }] },
   { base: 'no big deal', forms: ['no big deal', 'No big deal'], category: 'idiom', meaningKo: '별일 아니야' },
 ];
+/** 북마크 상황 예문 — 고른 표현을 넣은 예문 2개씩 */
+export function mockBmExamples(r: AiBmExamplesRequest) {
+  return {
+    items: r.items.map((x) => ({
+      ref: x.ref,
+      examples: [
+        { situationKo: '회사에서 동료에게', en: `At work, I said "${x.text}" to my coworker.`, ko: '회사에서 동료에게 그렇게 말했어.' },
+        { situationKo: '친구와 주말 약속을 잡으며', en: `My friend told me, "${x.text}."`, ko: '친구가 나한테 그렇게 말했어.' },
+      ],
+    })),
+  };
+}
+
+/** 내 문장 봐 주기 — 'i '로 시작하면 대문자로 고쳐 주고, 표현이 들어 있으면 usesExpression */
+export function mockSentCheck(r: AiSentCheckRequest) {
+  const fixed = r.sentence.replace(/^i /, 'I ');
+  const uses = r.sentence.toLowerCase().includes(r.expression.toLowerCase().split(' ')[0] ?? '');
+  return { natural: fixed === r.sentence, usesExpression: uses, corrected: fixed, feedbackKo: fixed === r.sentence ? '자연스러워요. 표현을 잘 살렸어요.' : '문장 첫 글자 I는 대문자로 써요.' };
+}
+
 export function mockUsefulPhrases(lines: string[], exclude: string[]) {
   const text = lines.join('\n').toLowerCase();
   const out = MOCK_USEFUL.filter((p) => p.forms.some((f) => text.includes(f.toLowerCase())) && !exclude.some((x) => p.base.toLowerCase().includes(x.toLowerCase())))
@@ -207,6 +227,13 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         const id = `mock-interaction-${++seq}-daysentences`;
         if (input.videoId.startsWith('mockFail')) jobs.set(id, { videoId: 'mockFail', durationSec: 0, polls: 0 });
         else jobs.set(id, { videoId: 'daysentences', durationSec: 0, polls: 0, text: JSON.stringify(mockDaySentencesResult(input.videoId, input.durationSec)) });
+        return { kind: 'created', interactionId: id, status: 'in_progress' };
+      }
+      if (input.task === 'bmexamples' || input.task === 'sentcheck') {
+        createCalls.push(input.task);
+        const id = `mock-interaction-${++seq}-${input.task}`;
+        const text = JSON.stringify(input.task === 'bmexamples' ? mockBmExamples(input) : mockSentCheck(input));
+        jobs.set(id, { videoId: input.task, durationSec: 0, polls: 0, text });
         return { kind: 'created', interactionId: id, status: 'in_progress' };
       }
       if (input.task === 'phrases') {

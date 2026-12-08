@@ -22,7 +22,7 @@ export function mergeRecords(table: SyncTable, local: Rec | null, server: Rec | 
   if (!server) return local;
   if (table === 'dialogueProgress') return mergeProgress(local as unknown as DialogueProgress, server as unknown as DialogueProgress) as unknown as Rec;
   if (table === 'reviewStates') return pickReview(local as unknown as ReviewState, server as unknown as ReviewState) as unknown as Rec;
-  if (table === 'appMeta' && (local.key === 'mistakeBox' || local.key === 'reviewBookmarks')) return { key: local.key, value: mergeItemMap(local.value, server.value) };
+  if (table === 'appMeta' && (local.key === 'mistakeBox' || local.key === 'reviewBookmarks' || local.key === 'bookmarkExamples')) return { key: local.key, value: mergeItemMap(local.value, server.value) };
   if (table === 'appMeta') return server;
   return time(local.updatedAt) > time(server.updatedAt) ? local : server;
 }

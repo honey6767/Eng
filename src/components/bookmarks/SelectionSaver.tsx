@@ -3,6 +3,8 @@ import { bookmarkStore } from '@/repositories';
 import type { BookmarkInput } from '@/repositories/bookmarkStore';
 import { expandToWords } from '@/services/bookmarks/bookmarkReview';
 import { useToast } from '@/hooks/useToast';
+import { scheduleExamples } from '@/services/bookmarks/bookmarkCoach';
+import { coachDeps } from '@/services/bookmarks';
 
 /**
  * 대화문에서 영어를 드래그(아이패드: 길게 눌러 선택)하면 화면 아래에 '북마크 문장으로 저장' 버튼이 뜬다.
@@ -105,9 +107,11 @@ export function SelectionSaver() {
     saving.current = true;
     try {
       const r = await bookmarkStore.add(cand);
-      toast(r.result === 'added' ? '북마크 문장에 저장했어요 · 복습에서 영작으로 나와요' : '이미 저장한 문장이에요', r.result === 'added' ? 'success' : 'info');
+      toast(r.result === 'added' ? '북마크 문장에 저장했어요 · 상황 예문도 곧 만들어 둘게요' : '이미 저장한 문장이에요', r.result === 'added' ? 'success' : 'info');
       window.getSelection()?.removeAllRanges();
       setCand(null);
+      // 상황 예문 2개 — 연달아 저장하면 한 번에 묶어 요청 (실패하면 북마크 화면의 '예문 만들기'로 다시)
+      if (r.result === 'added') scheduleExamples(coachDeps);
     } catch (e) {
       toast(e instanceof Error ? e.message : '저장하지 못했어요.', 'error');
     } finally {
