@@ -11,6 +11,7 @@ import { BOOKMARK_EXAMPLES_KEY, createBookmarkStore, type BookmarkItem } from '@
 import { SYNCED_META_KEYS } from '@/services/sync/engine';
 import { mergeRecords } from '@/services/sync/merge';
 import type { PracticeQuestion } from '@/services/mistakes/practice';
+import type { MistakeItem } from '@/repositories/mistakeStore';
 import { checkMySentence, fetchMissingExamples, missingExamples, parseExamples } from './bookmarkCoach';
 import { buildMixedSet, MIXED_MAX, MIXED_MIN, modeOfDay, OUTPUT_MODES, roleplayScene } from './outputModes';
 
@@ -113,8 +114,8 @@ describe('상황 예문 (Gemini)', () => {
     expect(r).toEqual({ ok: true, count: 2 });
     expect(s.gemini.createCalls).toEqual(['bmexamples']);
     expect(s.sent[0]).toMatchObject({ task: 'bmexamples', origin: 'user' });
-    const ex = await bookmarks.examples();
-    expect(Object.values(ex).map((x) => x.length)).toEqual([2, 2]);
+    const ex = await bookmarks.notes();
+    expect(Object.values(ex).map((x) => [x.examples.length, x.chunks.length > 0, x.version])).toEqual([[3, true, 'bx2'], [3, true, 'bx2']]);
     expect(JSON.stringify((await db.appMeta.get('reviewBookmarks'))?.value)).toBe(before);
     expect(await fetchMissingExamples(deps)).toEqual({ ok: true, count: 0 });
     expect(s.gemini.createCalls).toHaveLength(1);
@@ -126,18 +127,28 @@ describe('상황 예문 (Gemini)', () => {
     const r = await fetchMissingExamples(deps);
     expect(r).toMatchObject({ ok: false, code: 'daily_cap' });
     expect(s.gemini.createCalls).toEqual([]);
-    expect(await bookmarks.examples()).toEqual({});
+    expect(await bookmarks.notes()).toEqual({});
   });
 
-  it('결과 검사: 보낸 문장만, 영어·뜻 있는 것만, 최대 2개, 원래 문장과 같은 예문 제외', () => {
+  it('결과 검사: 보낸 문장만 · 문장에 있는 Chunk만(최대 3) · 영어·뜻 있는 예문만(최대 3), 원래 문장과 같은 예문 제외', () => {
     const a = bm(1);
     const text = JSON.stringify({ items: [
-      { ref: a.id, examples: [{ situationKo: 's', en: a.contextEn, ko: 'x' }, { situationKo: 's', en: 'One here.', ko: '하나' }, { situationKo: '', en: 'Two here.', ko: '둘' }, { situationKo: '', en: 'Three.', ko: '셋' }] },
-      { ref: 'bm|unknown', examples: [{ situationKo: '', en: 'Nope.', ko: '아니' }] },
+      { ref: a.id, chunks: [{ text: 'Phrase', meaningKo: '구', tip: 't' }, { text: 'not in it', meaningKo: '없음', tip: '' }, { text: 'phrase', meaningKo: '중복', tip: '' }, { text: 'say phrase', meaningKo: '활용형', tip: '' }],
+        examples: [{ situationKo: 's', en: a.contextEn, ko: 'x' }, { situationKo: 's', en: 'One here.', ko: '하나' }, { situationKo: '', en: 'Two here.', ko: '둘' }, { situationKo: '', en: 'Three.', ko: '셋' }, { situationKo: '', en: 'Four.', ko: '넷' }] },
+      { ref: 'bm|unknown', chunks: [], examples: [{ situationKo: '', en: 'Nope.', ko: '아니' }] },
     ] });
-    expect(parseExamples(text, [a])).toEqual({ [a.id]: [{ situationKo: 's', en: 'One here.', ko: '하나' }, { situationKo: '', en: 'Two here.', ko: '둘' }] });
+    expect(parseExamples(text, [a])).toEqual({ [a.id]: { chunks: [{ text: 'Phrase', meaningKo: '구', tip: 't' }, { text: 'say phrase', meaningKo: '활용형', tip: '' }], examples: [{ situationKo: 's', en: 'One here.', ko: '하나' }, { situationKo: '', en: 'Two here.', ko: '둘' }, { situationKo: '', en: 'Three.', ko: '셋' }] } });
     expect(parseExamples('not json', [a])).toEqual({});
-    expect(missingExamples([bm(1), bm(2)], { [bm(1).id]: [{ situationKo: '', en: 'x', ko: 'y' }] }).map((x) => x.id)).toEqual([bm(2).id]);
+    // 없는 것 먼저, 예전 형식(Chunk 없음)도 다시 만들 대상
+    const note = (version: string) => ({ chunks: [], examples: [{ situationKo: '', en: 'x', ko: 'y' }], version });
+    expect(missingExamples([bm(1), bm(2), bm(3)], { [bm(1).id]: note('bx2'), [bm(2).id]: note('bx1') }).map((x) => x.id)).toEqual([bm(3).id, bm(2).id]);
+  });
+
+  it('대화문에서 아는 Chunk를 힌트로 함께 보낸다', async () => {
+    const { s, bookmarks, deps } = await setup();
+    await bookmarks.add({ text: 'could really use a coffee', contextEn: 'I could really use a coffee.', contextKo: '뜻', start: 2, dialogueId: 'd1', dialogueTitle: 'T', lineIds: ['l1'] });
+    await fetchMissingExamples({ ...deps, hintsFor: async () => ['could use', 'could use'] });
+    expect((s.sent[0].items as { hints?: string[] }[])[0].hints).toEqual(['could use']);
   });
 
   it('예문도 동기화 대상 (항목별 합치기)', () => {
@@ -165,5 +176,54 @@ describe('내 문장 봐 주기 · 내 문장 평가', () => {
     const it1 = await bookmarks.rate(id, 'easy', { keepLevel: true });
     expect(it1).toMatchObject({ level: 1, review: { reviewCount: 1, nextReviewAt: '2026-12-09T10:00:00.000Z' } });
     expect((await bookmarks.rate(id, 'easy'))?.level).toBe(2);
+  });
+});
+
+describe('✗ 이 줄 틀렸어요 → 북마크 복습', () => {
+  const mk = (over: Partial<MistakeItem> = {}): MistakeItem => ({
+    id: 'd1|line|we ran out of coffee', kind: 'line', text: 'We ran out of coffee.', usedAs: 'We ran out of coffee.', meaningKo: '', sentenceEn: 'We ran out of coffee.', sentenceKo: '커피가 떨어졌어.',
+    dialogueId: 'd1', dialogueTitle: 'Coffee', lineId: 'l2', learningItemId: null, steps: [4], fromComposition: false, wrongCount: 1, rightStreak: 0,
+    lastWrongAt: '2026-12-08T09:00:00.000Z', lastPracticedAt: null, resolvedAt: null, removedAt: null, createdAt: T, updatedAt: T, ...over,
+  });
+
+  it('틀린 줄은 1단계·오늘 복습으로 들어오고, 다시 맞춰도 그대로 (단어 틀림은 안 들어옴)', async () => {
+    const { db, bookmarks } = await setup();
+    const r = await bookmarks.syncMistakeLines([mk(), mk({ id: 'w', kind: 'word', text: 'ran', sentenceEn: 'We ran out of coffee.' })]);
+    expect(r.added).toHaveLength(1);
+    const [it] = await bookmarks.list();
+    expect(it).toMatchObject({ text: 'We ran out of coffee.', contextKo: '커피가 떨어졌어.', start: 0, lineIds: ['l2'], level: 1, fromMistake: mk().id, autoFromMistake: true, review: { nextReviewAt: T } });
+    const before = JSON.stringify(await db.appMeta.get('reviewBookmarks'));
+    expect(await bookmarks.syncMistakeLines([mk()])).toEqual({ added: [], changed: 0 });
+    expect(JSON.stringify(await db.appMeta.get('reviewBookmarks'))).toBe(before);
+  });
+
+  it('표시를 취소하면(보관함에서 빠짐) 복습 전이면 빠지고, 복습했으면 남는다', async () => {
+    const { bookmarks } = await setup();
+    await bookmarks.syncMistakeLines([mk()]);
+    await bookmarks.syncMistakeLines([]);
+    expect(await bookmarks.list()).toEqual([]);
+    // 다시 틀림 → 다시 들어옴
+    await bookmarks.syncMistakeLines([mk({ lastWrongAt: '2026-12-08T11:00:00.000Z' })]);
+    const [it] = await bookmarks.list();
+    await bookmarks.rate(it.id, 'easy');
+    await bookmarks.syncMistakeLines([]);
+    expect(await bookmarks.list()).toHaveLength(1);
+  });
+
+  it('사용자가 지운 줄은 다시 틀리기 전엔 되살리지 않고, 다시 틀리면 1단계·오늘 복습', async () => {
+    const { bookmarks } = await setup();
+    await bookmarks.syncMistakeLines([mk()]);
+    const [it] = await bookmarks.list();
+    await bookmarks.remove(it.id);
+    await bookmarks.syncMistakeLines([mk()]);
+    expect(await bookmarks.list()).toEqual([]);
+    await bookmarks.syncMistakeLines([mk({ lastWrongAt: '2026-12-08T11:00:00.000Z' })]);
+    expect(await bookmarks.list()).toHaveLength(1);
+    // 드래그로 저장해 2단계까지 간 같은 문장을 다시 틀림 → 1단계, 오늘
+    const { id } = { id: (await bookmarks.list())[0].id };
+    await bookmarks.rate(id, 'easy');
+    expect((await bookmarks.get(id))?.level).toBe(2);
+    await bookmarks.syncMistakeLines([mk({ lastWrongAt: '2026-12-08T12:00:00.000Z' })]);
+    expect(await bookmarks.get(id)).toMatchObject({ level: 1, review: { nextReviewAt: T } });
   });
 });

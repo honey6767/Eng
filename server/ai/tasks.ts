@@ -94,8 +94,9 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
       if (!x || typeof x !== 'object') return null;
       if (typeof x.ref !== 'string' || x.ref.length < 1 || x.ref.length > L.refChars || refs.has(x.ref)) return null;
       if (!str(x.text, L.textChars) || !str(x.contextEn, L.contextChars, 0) || !str(x.contextKo, L.contextChars, 0)) return null;
+      if (x.hints !== undefined && !(Array.isArray(x.hints) && x.hints.length <= L.maxHints && x.hints.every((h) => str(h, L.hintChars)))) return null;
       refs.add(x.ref);
-      items.push({ ref: x.ref, text: x.text, contextEn: x.contextEn, contextKo: x.contextKo });
+      items.push({ ref: x.ref, text: x.text, contextEn: x.contextEn, contextKo: x.contextKo, ...(Array.isArray(x.hints) && x.hints.length ? { hints: x.hints as string[] } : {}) });
     }
     return { task: 'bmexamples', items, promptVersion: r.promptVersion } satisfies AiBmExamplesRequest;
   }
@@ -367,12 +368,16 @@ export const BMEXAMPLES_SCHEMA = {
         type: 'object',
         properties: {
           ref: { type: 'string' },
+          chunks: {
+            type: 'array',
+            items: { type: 'object', properties: { text: { type: 'string' }, meaningKo: { type: 'string' }, tip: { type: 'string' } }, required: ['text', 'meaningKo', 'tip'] },
+          },
           examples: {
             type: 'array',
             items: { type: 'object', properties: { situationKo: { type: 'string' }, en: { type: 'string' }, ko: { type: 'string' } }, required: ['situationKo', 'en', 'ko'] },
           },
         },
-        required: ['ref', 'examples'],
+        required: ['ref', 'chunks', 'examples'],
       },
     },
   },
@@ -381,20 +386,33 @@ export const BMEXAMPLES_SCHEMA = {
 
 export function buildBmExamplesPrompt(r: AiBmExamplesRequest): string {
   const list = r.items
-    .map((x, i) => `${i + 1}. ref: ${x.ref}\n   고른 표현: ${x.text}\n   원래 문장: ${x.contextEn || x.text}\n   원래 뜻: ${x.contextKo || '(없음)'}`)
+    .map((x, i) => `${i + 1}. ref: ${x.ref}\n   고른 표현: ${x.text}\n   원래 문장: ${x.contextEn || x.text}\n   원래 뜻: ${x.contextKo || '(없음)'}${x.hints?.length ? `\n   대화문에서 배운 Chunk(참고): ${x.hints.join(', ')}` : ''}`)
     .join('\n');
-  return `당신은 한국인 학습자를 돕는 영어 회화 튜터입니다. 학습자가 대화문에서 외우려고 고른 영어 표현마다, 그 표현이 실제로 잘 쓰이는 **다른 상황**의 예문을 정확히 2개씩 만들어 주세요.
+  if (r.promptVersion === 'bx1') {
+    return `당신은 한국인 학습자를 돕는 영어 회화 튜터입니다. 학습자가 대화문에서 외우려고 고른 영어 표현마다, 그 표현이 실제로 잘 쓰이는 **다른 상황**의 예문을 정확히 2개씩 만들어 주세요.
 
 [고른 표현]
 ${list}
 
 규칙:
-- 각 ref마다 examples 2개. ref는 그대로 돌려줍니다.
-- 두 예문은 서로 다른 일상 상황(예: 회사, 친구, 가게, 여행, 집)이어야 하고, 원래 문장과 같은 상황은 피합니다.
-- 고른 표현(핵심 부분)을 그대로 또는 자연스러운 활용형(시제·인칭 변화)으로 꼭 넣습니다. 문장 전체를 골랐다면 그 문장의 핵심 패턴을 살립니다.
-- en: 원어민이 실제로 말하는 짧고 자연스러운 회화체 한 문장 (20단어 이하)
-- ko: en의 자연스러운 한국어 뜻
-- situationKo: 어떤 상황인지 한국어로 짧게 (예: "회의가 길어져 지친 동료에게")`;
+- 각 ref마다 examples 2개, chunks는 빈 배열. ref는 그대로 돌려줍니다.
+- 두 예문은 서로 다른 일상 상황이어야 하고, 원래 문장과 같은 상황은 피합니다. 고른 표현을 그대로 또는 자연스러운 활용형으로 꼭 넣습니다.
+- en: 짧고 자연스러운 회화체 한 문장 (20단어 이하) / ko: 자연스러운 한국어 뜻 / situationKo: 어떤 상황인지 짧게`;
+  }
+  return `당신은 한국인 학습자를 돕는 영어 회화 튜터입니다. 학습자가 대화문에서 외우려고 고른 영어 문장(또는 부분)마다 학습 노트를 만들어 주세요. 설명은 한국어로 씁니다.
+
+[고른 표현]
+${list}
+
+각 ref마다 (ref는 그대로 돌려줍니다):
+1. chunks: 고른 표현 안에서 통째로 익혀 두면 다른 상황에도 쓸 수 있는 덩어리 표현(구동사, 연어, 관용 표현, 자주 쓰는 문장 패턴) 1~3개.
+   - text: 고른 표현에 실제로 있는 형태 그대로 (없는 말을 만들지 않음). '대화문에서 배운 Chunk'가 고른 표현 안에 있으면 그것을 먼저 넣습니다.
+   - 너무 평범한 단어 하나, 고유명사, 문장 전체는 넣지 않습니다. 고른 표현이 짧은 덩어리 하나면 그것 하나만.
+   - meaningKo: 뜻 (짧게) / tip: 언제·어떤 느낌으로 쓰는지 한 줄 (예: "피곤하거나 뭔가 간절할 때 가볍게")
+2. examples: 그 Chunk(또는 고른 표현)가 실제로 잘 쓰이는 **다른 상황**의 예문 2~3개.
+   - 서로 다른 일상 상황(회사, 친구, 가게, 여행, 집 등). 원래 문장과 같은 상황은 피합니다.
+   - 각 예문에 chunks 중 하나 이상을 그대로 또는 자연스러운 활용형(시제·인칭 변화)으로 꼭 넣습니다.
+   - en: 원어민이 실제로 말하는 짧고 자연스러운 회화체 한 문장 (20단어 이하) / ko: 자연스러운 한국어 뜻 / situationKo: 어떤 상황인지 짧게 (예: "회의가 길어져 지친 동료에게")`;
 }
 
 export const SENTCHECK_SCHEMA = {

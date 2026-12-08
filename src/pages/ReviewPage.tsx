@@ -1,4 +1,6 @@
+import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
+import { syncMistakeLines } from '@/services/bookmarks';
 import { bookmarkStore, contentStore } from '@/repositories';
 import { dueBookmarks } from '@/services/bookmarks/bookmarkReview';
 import { MODE_INFO, modeOfDay } from '@/services/bookmarks/outputModes';
@@ -19,6 +21,10 @@ import { Icon } from '@/components/ui/Icon';
 export function ReviewPage() {
   const sched = useLiveData(async () => dialogueReviewSchedule(await contentStore.readReviewInput()), []);
   const marks = useLiveData(() => bookmarkStore.list(), []);
+  // 보관함의 '✗ 이 줄 틀렸어요'도 북마크 복습에 (AI 호출 없음)
+  useEffect(() => {
+    void syncMistakeLines().catch(() => undefined);
+  }, []);
   if (!sched || !marks) return <Loading />;
   const dueMarks = dueBookmarks(marks);
   const todayMode = modeOfDay();
@@ -60,9 +66,9 @@ export function ReviewPage() {
           <p className="min-w-0 flex-1 text-sm text-muted">
             {MODE_INFO[todayMode].desc}{' '}
             {marks.length === 0
-              ? '대화문에서 영어를 드래그해 📌 북마크 문장으로 저장하면 여기서 복습해요.'
+              ? '대화문에서 영어를 드래그해 📌 북마크 문장으로 저장하거나, 암기할 때 ✗ 이 줄 틀렸어요를 누르면 여기서 복습해요.'
               : dueMarks.length
-                ? `오늘 복습할 북마크 ${dueMarks.length}개.`
+                ? `오늘 복습할 북마크 ${dueMarks.length}개${dueMarks.some((x) => x.fromMistake) ? ` (✗ 틀린 줄 ${dueMarks.filter((x) => x.fromMistake).length}개 포함)` : ''}.`
                 : `오늘 복습할 북마크는 없어요 · 저장한 문장 ${marks.length}개`}
           </p>
           <LinkButton to="/bookmarks" variant={dueMarks.length || todayMode === 'mixed' ? 'primary' : 'secondary'} size="sm">

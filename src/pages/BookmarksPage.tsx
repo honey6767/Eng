@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { bookmarkStore, repos } from '@/repositories';
-import type { BookmarkExample, BookmarkItem } from '@/repositories/bookmarkStore';
+import type { BookmarkItem, BookmarkNote } from '@/repositories/bookmarkStore';
 import { bookmarkExercise, checkBookmarkAnswer, dueBookmarks, type BookmarkCheck } from '@/services/bookmarks/bookmarkReview';
 import { checkMySentence, fetchMissingExamples, missingExamples, type SentFeedback } from '@/services/bookmarks/bookmarkCoach';
-import { coachDeps } from '@/services/bookmarks';
+import { coachDeps, syncMistakeLines } from '@/services/bookmarks';
+import { AI_BMEXAMPLES_PROMPT_VERSION } from '@/types/aiApi';
 import { MODE_INFO, OUTPUT_MODES, modeOfDay, roleplayScene, type MixedItem, type OutputMode, type RoleplayScene } from '@/services/bookmarks/outputModes';
 import { loadMixedSet } from '@/services/bookmarks/mixedLoader';
 import { reviewDateLabel } from '@/services/dialogueReview';
@@ -42,19 +43,23 @@ interface Session {
  */
 export function BookmarksPage() {
   const items = useLiveData(() => bookmarkStore.list(), []);
-  const examples = useLiveData(() => bookmarkStore.examples(), []);
+  const notes = useLiveData(() => bookmarkStore.notes(), []);
   const toast = useToast();
   const confirm = useConfirm();
   const [session, setSession] = useState<Session | null>(null);
   const [mode, setMode] = useState<OutputMode>(() => modeOfDay());
   const [starting, setStarting] = useState(false);
-  if (!items || !examples) return <Loading />;
+  // 보관함의 '✗ 이 줄 틀렸어요'도 같은 복습으로 (다른 기기에서 담은 것 포함, AI 호출 없음)
+  useEffect(() => {
+    void syncMistakeLines().catch(() => undefined);
+  }, []);
+  if (!items || !notes) return <Loading />;
   const today = modeOfDay();
   const due = dueBookmarks(items);
   const next = items
     .filter((x) => !due.includes(x) && x.review.nextReviewAt)
     .sort((a, b) => (a.review.nextReviewAt ?? '').localeCompare(b.review.nextReviewAt ?? ''))[0];
-  const noExamples = missingExamples(items, examples);
+  const noExamples = missingExamples(items, notes);
 
   const start = async () => {
     setStarting(true);
@@ -103,7 +108,7 @@ export function BookmarksPage() {
         ) : cur.kind === 'practice' ? (
           <QuestionCard key={`p${session.index}`} q={cur.q} no={session.index + 1} total={session.items.length} wasWrong={cur.from === 'mistake'} onGraded={(g: Grade) => advance(g === 'right' ? 'good' : 'bad')} />
         ) : (
-          <BookmarkStep key={`b${session.index}`} id={cur.id} items={items} examples={examples} mode={session.mode} no={session.index + 1} total={session.items.length} onDone={advance} />
+          <BookmarkStep key={`b${session.index}`} id={cur.id} items={items} notes={notes} mode={session.mode} no={session.index + 1} total={session.items.length} onDone={advance} />
         )}
       </div>
     );
@@ -112,7 +117,7 @@ export function BookmarksPage() {
   const info = MODE_INFO[mode];
   return (
     <div className="space-y-6" data-testid="bookmarks-page">
-      <PageHeader title="북마크 문장" description="대화문에서 드래그해 저장한 문장이에요. 복습 주기에 맞춰, 날마다 다른 방식(역할극 · 내 문장 만들기 · 섞어 풀기)으로 말하고 쓰는 연습을 해요." />
+      <PageHeader title="북마크 문장" description="대화문에서 드래그해 저장한 문장과 암기할 때 ‘✗ 이 줄 틀렸어요’로 담은 줄이에요. 복습 주기에 맞춰, 날마다 다른 방식(역할극 · 내 문장 만들기 · 섞어 풀기)으로 말하고 쓰는 연습을 해요." />
 
       <Card className="space-y-3 p-4" data-testid="output-today" data-mode={mode}>
         <div className="flex flex-wrap items-center gap-3">
@@ -147,7 +152,7 @@ export function BookmarksPage() {
       </Card>
 
       <Card className="p-4 text-sm text-muted">
-        <b className="text-ink">저장하는 법</b> · 대화문 화면이나 암기 화면에서 영어를 드래그해 고르면(아이패드는 길게 눌러 선택) 화면 아래에 <b className="text-ink">📌 북마크 문장으로 저장</b> 버튼이 떠요. 저장하면 잠시 뒤 Gemini가 그 문장이 잘 쓰이는 상황 예문 2개를 만들어 둬요.
+        <b className="text-ink">저장하는 법</b> · 대화문 화면이나 암기 화면에서 영어를 드래그해 고르면(아이패드는 길게 눌러 선택) 화면 아래에 <b className="text-ink">📌 북마크 문장으로 저장</b> 버튼이 떠요. 암기 4·5단계에서 <b className="text-ink">✗ 이 줄 틀렸어요</b>를 누른 줄도 여기로 들어와요. 들어오면 잠시 뒤 Gemini가 문장 속 Chunk 설명과 상황 예문 2~3개를 만들어 둬요.
       </Card>
 
       <section>
@@ -166,6 +171,11 @@ export function BookmarksPage() {
                   {x.contextKo && <p className="text-sm text-muted">{x.contextKo}</p>}
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-subtle">
                     <Badge tone={x.level === 2 ? 'brand' : 'info'}>{LEVEL_LABEL[x.level]}</Badge>
+                    {x.fromMistake && (
+                      <Badge tone="danger" className="!py-0">
+                        ✗ 틀린 줄
+                      </Badge>
+                    )}
                     <span>{due.includes(x) ? '오늘 복습' : `다음 ${reviewDateLabel(x.review.nextReviewAt)}`}</span>
                     {x.review.reviewCount > 0 && <span>· 복습 {x.review.reviewCount}회</span>}
                     {x.dialogueId && (
@@ -174,10 +184,12 @@ export function BookmarksPage() {
                       </Link>
                     )}
                   </div>
-                  {examples[x.id]?.length ? (
+                  {notes[x.id] ? (
                     <details className="mt-1.5 text-sm" data-testid="bookmark-row-examples">
-                      <summary className="cursor-pointer text-xs font-semibold text-brand">상황 예문 {examples[x.id].length}개</summary>
-                      <ExampleList examples={examples[x.id]} />
+                      <summary className="cursor-pointer text-xs font-semibold text-brand">
+                        {notes[x.id].chunks.length ? `Chunk ${notes[x.id].chunks.length}개 · ` : ''}상황 예문 {notes[x.id].examples.length}개
+                      </summary>
+                      <NoteView note={notes[x.id]} />
                     </details>
                   ) : null}
                 </div>
@@ -207,21 +219,35 @@ export function BookmarksPage() {
 // 상황 예문
 // ─────────────────────────────────────────────
 
-function ExampleList({ examples }: { examples: BookmarkExample[] }) {
+function NoteView({ note }: { note: BookmarkNote }) {
   return (
-    <ul className="mt-1.5 space-y-1.5" data-testid="bookmark-examples">
-      {examples.map((e, i) => (
-        <li key={i} className="rounded-xl bg-canvas px-3 py-2" data-testid="bookmark-example">
-          {e.situationKo && <p className="text-xs font-semibold text-subtle">{e.situationKo}</p>}
-          <p className="en font-semibold text-ink">{e.en}</p>
-          <p className="text-sm text-muted">{e.ko}</p>
-        </li>
-      ))}
-    </ul>
+    <div className="mt-1.5 space-y-2">
+      {note.chunks.length > 0 && (
+        <ul className="space-y-1" data-testid="bookmark-chunks">
+          {note.chunks.map((c, i) => (
+            <li key={i} className="rounded-xl bg-key/40 px-3 py-2" data-testid="bookmark-chunk">
+              <p>
+                <b className="en text-ink">{c.text}</b> <span className="text-sm text-muted">· {c.meaningKo}</span>
+              </p>
+              {c.tip && <p className="text-xs text-subtle">{c.tip}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <ul className="space-y-1.5" data-testid="bookmark-examples">
+        {note.examples.map((e, i) => (
+          <li key={i} className="rounded-xl bg-canvas px-3 py-2" data-testid="bookmark-example">
+            {e.situationKo && <p className="text-xs font-semibold text-subtle">{e.situationKo}</p>}
+            <p className="en font-semibold text-ink">{e.en}</p>
+            <p className="text-sm text-muted">{e.ko}</p>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
-/** 예문이 없는 북마크가 있을 때 — 눌러서 만들기 (Gemini 요청 1회로 최대 10문장) */
+/** 학습 노트가 없거나 예전 것(Chunk 없음)인 북마크가 있을 때 — 눌러서 만들기 (Gemini 요청 1회로 최대 10문장) */
 function ExamplesMaker({ count, compact }: { count: number; compact?: boolean }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -231,7 +257,7 @@ function ExamplesMaker({ count, compact }: { count: number; compact?: boolean })
     setErr(null);
     try {
       const r = await fetchMissingExamples(coachDeps);
-      if (r.ok) toast(r.count ? `상황 예문을 만들었어요 (${r.count}문장)` : '이미 예문이 있어요', 'success');
+      if (r.ok) toast(r.count ? `Chunk 설명·상황 예문을 만들었어요 (${r.count}문장)` : '이미 만들어 두었어요', 'success');
       else setErr(r.message);
     } finally {
       setBusy(false);
@@ -240,21 +266,23 @@ function ExamplesMaker({ count, compact }: { count: number; compact?: boolean })
   return (
     <div className={`${compact ? '' : 'mb-3 '}flex flex-wrap items-center gap-2 rounded-2xl border border-dashed border-line-strong px-3 py-2.5 text-sm`} data-testid="examples-maker">
       <p className="min-w-0 flex-1 text-muted">
-        {compact ? '이 문장의 상황 예문이 아직 없어요.' : `상황 예문이 없는 문장 ${count}개`} <span className="text-subtle">· Gemini 무료 한도 안에서 요청 1회 (한 번에 최대 10문장)</span>
+        {compact ? '이 문장의 Chunk 설명·상황 예문이 아직 없어요.' : `Chunk 설명·상황 예문이 없는 문장 ${count}개`} <span className="text-subtle">· Gemini 무료 한도 안에서 요청 1회 (한 번에 최대 10문장)</span>
         {err && <span className="mt-1 block text-danger" data-testid="examples-error">{err}</span>}
       </p>
       <Button size="sm" variant="soft" disabled={busy} onClick={() => void run()} data-testid="examples-make">
-        {busy ? '만드는 중… (보통 30초~2분)' : '✨ 예문 만들기'}
+        {busy ? '만드는 중… (보통 30초~2분)' : '✨ Chunk·예문 만들기'}
       </Button>
     </div>
   );
 }
 
-function ExamplesBlock({ examples }: { examples: BookmarkExample[] | undefined }) {
+function NoteBlock({ note }: { note: BookmarkNote | undefined }) {
+  const current = note?.version === AI_BMEXAMPLES_PROMPT_VERSION;
   return (
     <div className="space-y-1" data-testid="bookmark-examples-block">
-      <p className="text-xs font-bold text-subtle">이 표현이 잘 쓰이는 상황</p>
-      {examples?.length ? <ExampleList examples={examples} /> : <ExamplesMaker count={1} compact />}
+      <p className="text-xs font-bold text-subtle">문장 속 Chunk · 잘 쓰이는 상황</p>
+      {note && <NoteView note={note} />}
+      {!current && <ExamplesMaker count={1} compact />}
     </div>
   );
 }
@@ -263,7 +291,7 @@ function ExamplesBlock({ examples }: { examples: BookmarkExample[] | undefined }
 // 문제
 // ─────────────────────────────────────────────
 
-function BookmarkStep(props: { id: string; items: BookmarkItem[]; examples: Record<string, BookmarkExample[]>; mode: OutputMode; no: number; total: number; onDone: (r: Result) => void }) {
+function BookmarkStep(props: { id: string; items: BookmarkItem[]; notes: Record<string, BookmarkNote>; mode: OutputMode; no: number; total: number; onDone: (r: Result) => void }) {
   const item = props.items.find((x) => x.id === props.id);
   if (!item)
     return (
@@ -272,7 +300,7 @@ function BookmarkStep(props: { id: string; items: BookmarkItem[]; examples: Reco
         <Button onClick={() => props.onDone('mid')}>다음 문제</Button>
       </Card>
     );
-  const ex = props.examples[item.id];
+  const ex = props.notes[item.id];
   if (props.mode === 'mysentence') return <MySentenceQuestion item={item} examples={ex} no={props.no} total={props.total} onDone={props.onDone} />;
   if (props.mode === 'roleplay') return <RoleplayQuestion item={item} examples={ex} no={props.no} total={props.total} onDone={props.onDone} />;
   return <BookmarkQuestion item={item} examples={ex} no={props.no} total={props.total} onDone={props.onDone} />;
@@ -286,7 +314,7 @@ async function logRating(item: BookmarkItem, r: Rating, accuracy: number | null,
   await repos.studyLogs.add({ id: createId(), timestamp: now.toISOString(), date: toDateKey(now), activity: 'composition', itemType: 'sentence', itemId: item.id, rating: r, ...(accuracy !== null ? { accuracy } : {}), isReview: true });
 }
 
-function RoleplayQuestion(props: { item: BookmarkItem; examples: BookmarkExample[] | undefined; no: number; total: number; onDone: (r: Result) => void }) {
+function RoleplayQuestion(props: { item: BookmarkItem; examples: BookmarkNote | undefined; no: number; total: number; onDone: (r: Result) => void }) {
   const id = props.item.dialogueId;
   const dialogue = useLiveData(async () => (id ? ((await repos.dialogues.get(id)) ?? null) : null), [id]);
   if (dialogue === undefined) return <Loading />;
@@ -304,7 +332,7 @@ function Bubble({ line, who, tone }: { line: DialogueLine; who: string; tone: 'p
   );
 }
 
-function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }: { item: BookmarkItem; examples: BookmarkExample[] | undefined; no: number; total: number; onDone: (r: Result) => void; scene?: RoleplayScene | null; roleplay?: boolean }) {
+function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }: { item: BookmarkItem; examples: BookmarkNote | undefined; no: number; total: number; onDone: (r: Result) => void; scene?: RoleplayScene | null; roleplay?: boolean }) {
   const ex = bookmarkExercise(item);
   const [mine, setMine] = useState('');
   const [check, setCheck] = useState<BookmarkCheck | null>(null);
@@ -329,6 +357,7 @@ function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }
         </Badge>
         <Badge tone={item.level === 2 ? 'brand' : 'info'}>{item.level === 1 ? `빈칸 ${ex.hiddenWords}/${ex.totalWords}` : '전체 영작 (암기)'}</Badge>
         {scene && <Badge tone="peach">🎭 {scene.title}</Badge>}
+        {item.fromMistake && <Badge tone="danger">✗ 틀렸던 줄</Badge>}
         {roleplay && !scene && <Badge>대화문이 없어 일반 영작으로</Badge>}
       </div>
       {scene && (
@@ -395,7 +424,7 @@ function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }
             </p>
           )}
           {scene?.reply && <Bubble line={scene.reply} who={`상대의 대답 (${scene.reply.speaker})`} tone="reply" />}
-          <ExamplesBlock examples={examples} />
+          <NoteBlock note={examples} />
           <div className="flex flex-wrap gap-2">
             {(['wrong', 'hard', 'easy'] as Rating[]).map((r) => (
               <Button key={r} variant={(mine.trim() ? check.suggest : 'easy') === r ? 'primary' : 'secondary'} disabled={saving} onClick={() => void rate(r)} data-testid={`bookmark-rate-${r}`}>
@@ -412,7 +441,7 @@ function BookmarkQuestion({ item, examples, no, total, onDone, scene, roleplay }
   );
 }
 
-function MySentenceQuestion({ item, examples, no, total, onDone }: { item: BookmarkItem; examples: BookmarkExample[] | undefined; no: number; total: number; onDone: (r: Result) => void }) {
+function MySentenceQuestion({ item, examples, no, total, onDone }: { item: BookmarkItem; examples: BookmarkNote | undefined; no: number; total: number; onDone: (r: Result) => void }) {
   const [mine, setMine] = useState('');
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -443,6 +472,7 @@ function MySentenceQuestion({ item, examples, no, total, onDone }: { item: Bookm
           {no} / {total}
         </Badge>
         <Badge tone="butter">✍️ 내 문장 만들기</Badge>
+        {item.fromMistake && <Badge tone="danger">✗ 틀렸던 줄</Badge>}
       </div>
       <div className="rounded-2xl bg-key/40 p-3.5">
         <p className="text-xs font-bold text-key-ink">이 표현을 넣어 보세요</p>
@@ -451,7 +481,7 @@ function MySentenceQuestion({ item, examples, no, total, onDone }: { item: Bookm
         </p>
         {item.contextKo && <p className="mt-0.5 text-sm text-muted">원래 문장 뜻: {item.contextKo}</p>}
       </div>
-      <ExamplesBlock examples={examples} />
+      <NoteBlock note={examples} />
       <textarea
         value={mine}
         onChange={(e) => setMine(e.target.value)}

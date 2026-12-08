@@ -135,15 +135,17 @@ export interface AiDaySentencesRequest {
 }
 
 /**
- * 북마크 문장의 '잘 쓰이는 상황 예문' 2개씩 — 저장한 북마크 여러 개를 한 번에 (요청 1회로 최대 10문장).
- * 고른 영어와 그 줄의 영어·뜻만 보낸다. 같은 내용이면 서버에 보관된 결과를 다시 쓴다.
+ * 북마크 문장 학습 노트 — 문장 속 Chunk 설명 + 잘 쓰이는 상황 예문 2~3개. 저장한 북마크 여러 개를 한 번에 (요청 1회로 최대 10문장).
+ * 고른 영어와 그 줄의 영어·뜻, (있으면) 대화문에서 이미 아는 Chunk만 보낸다. 같은 내용이면 서버에 보관된 결과를 다시 쓴다.
+ * bx1: 예문 2개만 / bx2: Chunk 설명 + 예문 2~3개
  */
-export const AI_BMEXAMPLES_PROMPT_VERSION = 'bx1';
-export const BMEXAMPLES_LIMITS = { maxItems: 10, textChars: 400, contextChars: 600, refChars: 160 } as const;
+export const AI_BMEXAMPLES_PROMPT_VERSION = 'bx2';
+export const BMEXAMPLES_LIMITS = { maxItems: 10, textChars: 400, contextChars: 600, refChars: 160, maxHints: 6, hintChars: 120 } as const;
 
 export interface AiBmExamplesRequest {
   task: 'bmexamples';
-  items: { ref: string; text: string; contextEn: string; contextKo: string }[];
+  /** hints: 대화문에서 이미 아는 그 줄의 Chunk (없으면 생략) */
+  items: { ref: string; text: string; contextEn: string; contextKo: string; hints?: string[] }[];
   promptVersion: string;
 }
 

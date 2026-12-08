@@ -8,7 +8,7 @@ import { toDateKey } from '@/utils/date';
 
 /**
  * 섞어 풀기 문제 모으기 — 저장된 자료만 (AI 호출 없음)
- * - 틀린 표현: 보관함에서 아직 못 외운 것
+ * - 틀린 표현: 보관함에서 아직 못 외운 것 (줄 전체는 북마크로 들어가므로 뺌)
  * - 핵심 표현: 공부한(암기 단계를 시작한) 대화문의 ★ 핵심 Chunk·추가 표현, 최근 공부한 대화문부터 최대 6개에서
  */
 export async function loadMixedSet(dueBookmarks: BookmarkItem[], now = new Date()): Promise<MixedItem[]> {
@@ -20,7 +20,8 @@ export async function loadMixedSet(dueBookmarks: BookmarkItem[], now = new Date(
   const useful = new Map<string, UsefulModel>();
   for (const d of dialogues) useful.set(d.id, usefulModelOf(d, (await qaStore.getPhraseSet(d.id).catch(() => undefined))?.phrases ?? null));
   const ctx = { dialogues, learningItems, useful };
-  const mistakeQs = buildBoxPractice(mistakes, ctx, 3);
+  // '✗ 틀린 줄'은 북마크 복습으로 들어가므로 여기서는 틀린 표현(Chunk·단어)만
+  const mistakeQs = buildBoxPractice(mistakes.filter((m) => m.kind !== 'line'), ctx, 3);
   const seed = toDateKey(now);
   const chunkQs: PracticeQuestion[] = [];
   // 공부한 대화문이 적으면 한 대화문에서 더 많이 (모두 합쳐 8문제쯤)

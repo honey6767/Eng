@@ -161,6 +161,7 @@ const browser = await chromium.launch();
 const errors = [];
 /** AI 요청: 작업 종류별 요청 식별자 (같은 식별자로 결과를 묻는 것은 1회로 셈) */
 const aiKeys = {};
+const aiBodies = [];
 try {
   const ctx = await browser.newContext({ ...devices['iPad (gen 7)'] });
   const page = await ctx.newPage();
@@ -168,7 +169,9 @@ try {
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(`console: ${m.text()}`));
   page.on('request', (r) => {
     if (!r.url().includes('/api/ai/extract')) return;
-    const task = JSON.parse(r.postData() || '{}').task ?? 'extract';
+    const body = JSON.parse(r.postData() || '{}');
+    const task = body.task ?? 'extract';
+    aiBodies.push(body);
     (aiKeys[task] ??= new Set()).add(r.headers()['idempotency-key']);
   });
   await page.goto(`${BASE}/settings`);
@@ -236,7 +239,9 @@ try {
     await page.waitForTimeout(1000);
     exs = await readMeta(page, 'bookmarkExamples');
   }
-  check('저장한 북마크마다 상황 예문 2개 (Gemini 요청 1회로 묶어서)', Object.keys(exs).length === 3 && Object.values(exs).every((x) => x.examples.length === 2) && aiKeys.bmexamples?.size === 1, `${Object.keys(exs).length}개 · 요청 ${aiKeys.bmexamples?.size ?? 0}회`);
+  check('저장한 북마크마다 문장 속 Chunk + 상황 예문 3개 (Gemini 요청 1회로 묶어서)', Object.keys(exs).length === 3 && Object.values(exs).every((x) => x.examples.length === 3 && x.chunks.length >= 1 && x.version === 'bx2') && aiKeys.bmexamples?.size === 1, `${Object.keys(exs).length}개 · 요청 ${aiKeys.bmexamples?.size ?? 0}회`);
+  const sentItems = aiBodies.find((b) => b.task === 'bmexamples')?.items ?? [];
+  check('대화문에서 배운 ★ Chunk를 힌트로 함께 보냄 (could use)', sentItems.some((x) => x.text === 'could really use a cup of coffee' && x.hints?.includes('could use')), JSON.stringify(sentItems.map((x) => x.hints ?? [])));
 
   // ── 2. 복습 화면 ──
   await page.goto(`${BASE}/review`);
@@ -272,7 +277,7 @@ try {
       await page.getByTestId('bookmark-check').click();
       const auto = await page.getByTestId('bookmark-auto').innerText();
       check('정답 확인: 대소문자 무시 100% · "확실히 외웠어요"를 추천', /100% 맞음/.test(auto) && (await page.getByTestId('bookmark-rate-easy').getAttribute('class')).includes('bg-brand'), auto);
-      check('정답 확인 뒤 상황 예문 2개', (await page.getByTestId('bookmark-example').count()) === 2);
+      check('정답 확인 뒤 문장 속 Chunk + 상황 예문 3개', (await page.getByTestId('bookmark-example').count()) === 3 && (await page.getByTestId('bookmark-chunk').count()) >= 1);
       await page.screenshot({ path: `${SHOTS}/bm-04-checked.png`, fullPage: true });
       await page.getByTestId('bookmark-rate-easy').click();
       rated.push([item.id, 'easy']);
@@ -339,7 +344,7 @@ try {
   await page.getByTestId('bookmark-start').click();
   await page.getByTestId('mysentence-question').waitFor();
   const target = await page.getByTestId('mysentence-target').innerText();
-  check('표현과 상황 예문 2개를 먼저 보여 줌', target === byLine('l1').text && (await page.getByTestId('bookmark-example').count()) === 2);
+  check('표현과 Chunk·상황 예문을 먼저 보여 줌', target === byLine('l1').text && (await page.getByTestId('bookmark-example').count()) === 3 && (await page.getByTestId('bookmark-chunk').count()) >= 1);
   await page.getByTestId('mysentence-input').fill(`i ${target} after work`);
   await page.getByTestId('mysentence-check').click();
   check('다 썼어요 → 표현을 넣었는지 표시', /표현을 넣었어요/.test(await page.getByTestId('mysentence-usage').innerText()));
@@ -397,8 +402,49 @@ try {
   check('지우기 → 확인하면 목록에서 빠짐 (기록은 지움 표시만)', Object.values(await readMarks(page)).filter((x) => !x.removedAt).length === before - 1 && Object.keys(await readMarks(page)).length === 3 && (await page.getByTestId('bookmark-row').count()) === before - 1);
   check('지운 북마크의 상황 예문은 다시 요청하지 않음', ((await page.getByTestId('examples-maker').count()) === 0));
 
+  // ── 5. 암기 화면 '✗ 이 줄 틀렸어요' → 같은 북마크 복습으로 ──
+  await page.goto(`${BASE}/dialogues/dlg1/memorize`);
+  await page.getByTestId('step-4').click();
+  const line1 = page.locator('[data-bm-line="l1"]');
+  await line1.getByTestId('mark-line').click();
+  await page.waitForTimeout(600);
+  const full = 'I could really use a cup of coffee right now.';
+  const findMark = async () => Object.values(await readMarks(page)).find((x) => x.text === full);
+  let lm = await findMark();
+  check('✗ 이 줄 틀렸어요 → 북마크 복습에 들어옴 (1단계 · 오늘 복습 · 틀린 줄 표시)', !!lm && !lm.removedAt && lm.level === 1 && lm.autoFromMistake && !!lm.fromMistake && Date.parse(lm.review.nextReviewAt) <= Date.now() + 1000, JSON.stringify(lm ?? {}).slice(0, 160));
+  await line1.getByTestId('mark-line').click();
+  await page.waitForTimeout(600);
+  lm = await findMark();
+  check('표시를 취소하면 (복습 전이라) 북마크 복습에서도 빠짐', !!lm?.removedAt);
+  await line1.getByTestId('mark-line').click();
+  await page.waitForTimeout(600);
+  lm = await findMark();
+  check('다시 표시하면 다시 들어옴', !!lm && !lm.removedAt);
+  let note = null;
+  for (let t = 0; t < 60 && !note; t++) {
+    await page.waitForTimeout(1000);
+    note = (await readMeta(page, 'bookmarkExamples'))[lm.id] ?? null;
+  }
+  check('틀린 줄도 잠시 뒤 Chunk 설명·예문을 만듦 (힌트: could use)', !!note && note.chunks.length >= 1 && aiBodies.filter((b) => b.task === 'bmexamples').some((b) => b.items.some((x) => x.text === full && x.hints?.includes('could use'))));
+  await page.goto(`${BASE}/bookmarks`);
+  const row = page.getByTestId('bookmark-row').filter({ hasText: full });
+  check('북마크 목록에 "✗ 틀린 줄" 표시', /✗ 틀린 줄/.test(await row.innerText()));
+  await chooseMode(page, 'roleplay');
+  await page.getByTestId('bookmark-start').click();
+  let sawBadge = false;
+  for (let i = 0; i < 6 && !(await page.getByTestId('bookmark-summary').count()); i++) {
+    if ((await page.getByTestId('bookmark-prompt').innerText()) === '지금 커피 한 잔이 정말 필요해.' && (await page.getByTestId('bookmark-question').innerText()).includes('✗ 틀렸던 줄')) {
+      sawBadge = true;
+      await page.screenshot({ path: `${SHOTS}/bm-07-mistake-line.png`, fullPage: true });
+    }
+    await page.getByTestId('bookmark-check').click();
+    await page.getByTestId('bookmark-rate-hard').click();
+    await page.waitForTimeout(300);
+  }
+  check('복습 문제에 "✗ 틀렸던 줄" 표시 · 북마크와 같은 복습에서 나옴', sawBadge);
+
   const counts = Object.fromEntries(Object.entries(aiKeys).map(([k, v]) => [k, v.size]));
-  check('AI 요청은 예문 1회 + 내 문장 봐 주기 1회뿐', JSON.stringify(counts) === JSON.stringify({ bmexamples: 1, sentcheck: 1 }), JSON.stringify(counts));
+  check('AI 요청은 Chunk·예문 2회(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회뿐', JSON.stringify(counts) === JSON.stringify({ bmexamples: 2, sentcheck: 1 }), JSON.stringify(counts));
   check('콘솔·페이지 오류 없음', errors.length === 0, errors.slice(0, 3).join(' / '));
 } catch (e) {
   check('실행 중 오류 없음', false, String(e?.stack ?? e).slice(0, 400));

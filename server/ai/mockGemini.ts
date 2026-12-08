@@ -157,9 +157,11 @@ export function mockBmExamples(r: AiBmExamplesRequest) {
   return {
     items: r.items.map((x) => ({
       ref: x.ref,
+      chunks: ((x.hints ?? []).filter((h) => x.text.toLowerCase().includes(h.toLowerCase().split(' ').at(-1)!)).concat(x.text.split(' ').slice(0, 3).join(' ')).slice(0, 2)).map((t) => ({ text: t, meaningKo: `${t}의 뜻`, tip: '편하게 말할 때' })),
       examples: [
         { situationKo: '회사에서 동료에게', en: `At work, I said "${x.text}" to my coworker.`, ko: '회사에서 동료에게 그렇게 말했어.' },
         { situationKo: '친구와 주말 약속을 잡으며', en: `My friend told me, "${x.text}."`, ko: '친구가 나한테 그렇게 말했어.' },
+        { situationKo: '가게에서 점원에게', en: `I told the clerk, "${x.text}."`, ko: '점원에게 그렇게 말했어.' },
       ],
     })),
   };
