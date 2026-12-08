@@ -230,7 +230,7 @@ export function MemorizePage() {
             const lineOpen = revealAll || revealed.has(`${line.id}:all`);
             const isA = line.speaker === 'A';
             return (
-              <li key={line.id} className={`flex items-start gap-2.5 ${isA ? '' : 'flex-row-reverse'}`}>
+              <li key={line.id} className={`flex items-start gap-2.5 ${isA ? '' : 'flex-row-reverse'}`} data-bm-line={line.id} data-bm-ko={line.korean} data-bm-dialogue={dialogue.id} data-bm-title={dialogue.title}>
                 <span className={`mt-1 grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold text-white ${isA ? 'bg-brand' : 'bg-ink/80'}`}>{line.speaker}</span>
                 <div className={`max-w-[88%] rounded-2xl px-4 py-3 ${isA ? 'rounded-tl-md bg-brand-soft' : 'rounded-tr-md border border-line bg-surface'}`}>
                   {line.sourceSentenceId && numberOf.has(line.sourceSentenceId) && <p className="mb-1 text-[11px] font-bold text-brand">원문 {numberOf.get(line.sourceSentenceId)}번 문장</p>}
@@ -239,7 +239,7 @@ export function MemorizePage() {
                       (영어 보기)
                     </button>
                   ) : (
-                    <p className="en text-[16.5px] leading-relaxed text-ink" data-testid="memorize-line">
+                    <p className="en text-[16.5px] leading-relaxed text-ink" data-testid="memorize-line" data-bm-en={en}>
                       {tokensOf(en).map((t, i) => {
                         if (!t.word) return <span key={i}>{t.text}</span>;
                         const isChunk = ranks[t.index] === 1;

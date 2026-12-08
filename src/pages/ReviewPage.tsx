@@ -1,5 +1,7 @@
 import { Link } from 'react-router-dom';
-import { contentStore } from '@/repositories';
+import { bookmarkStore, contentStore } from '@/repositories';
+import { dueBookmarks } from '@/services/bookmarks/bookmarkReview';
+import { LinkButton } from '@/components/ui/Button';
 import { useLiveData } from '@/hooks/useLiveData';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence, type DialogueReviewItem } from '@/services/dialogueReview';
 import { RECOMMENDED_INTERVAL_DAYS } from '@/services/scheduler';
@@ -15,7 +17,9 @@ import { Icon } from '@/components/ui/Icon';
  */
 export function ReviewPage() {
   const sched = useLiveData(async () => dialogueReviewSchedule(await contentStore.readReviewInput()), []);
-  if (!sched) return <Loading />;
+  const marks = useLiveData(() => bookmarkStore.list(), []);
+  if (!sched || !marks) return <Loading />;
+  const dueMarks = dueBookmarks(marks);
   const { due, upcoming } = sched;
 
   return (
@@ -44,6 +48,22 @@ export function ReviewPage() {
             </Card>
           </>
         )}
+      </section>
+
+      <section data-testid="review-bookmarks">
+        <SectionTitle action={<span className="text-sm text-muted">{dueMarks.length}개</span>}>오늘 영작할 북마크 문장</SectionTitle>
+        <Card className="flex flex-wrap items-center gap-3 p-4">
+          <p className="min-w-0 flex-1 text-sm text-muted">
+            {marks.length === 0
+              ? '대화문에서 영어를 드래그해 📌 북마크 문장으로 저장하면, 복습 주기에 맞춰 영작으로 나와요 (빈칸 70% → 전체 영작).'
+              : dueMarks.length
+                ? `빈칸 70% ${dueMarks.filter((x) => x.level === 1).length}개 · 전체 영작 ${dueMarks.filter((x) => x.level === 2).length}개 — 한국어를 보고 영어로 써 봐요.`
+                : `오늘 영작할 문장은 없어요 · 저장한 문장 ${marks.length}개`}
+          </p>
+          <LinkButton to="/bookmarks" variant={dueMarks.length ? 'primary' : 'secondary'} size="sm">
+            {dueMarks.length ? '영작 복습하기' : '북마크 문장 보기'}
+          </LinkButton>
+        </Card>
       </section>
 
       {upcoming.length > 0 && (

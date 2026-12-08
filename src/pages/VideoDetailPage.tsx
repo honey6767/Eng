@@ -474,7 +474,7 @@ function DayDialogueInline({ dialogue, sentences, numbering, archived = false, c
         <p className="font-bold">{dialogue.title}</p>
         <p className="mt-0.5 text-sm text-muted">{dialogue.situation}</p>
       </div>
-      <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys useful={useful.model} openRef={openRef} onOpen={setOpenRef} />
+      <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys useful={useful.model} openRef={openRef} onOpen={setOpenRef} bookmark={{ dialogueId: dialogue.id, title: dialogue.title }} />
       <UsefulPanel dialogue={dialogue} useful={useful} onOpen={(k) => {
         setOpenRef(k);
         document.getElementById(`dl-${k.split(':').pop()}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });

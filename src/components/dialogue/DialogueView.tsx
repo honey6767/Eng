@@ -15,6 +15,7 @@ export function DialogueView({
   useful,
   openRef,
   onOpen,
+  bookmark,
 }: {
   lines: DialogueLine[];
   sentences: KeySentence[];
@@ -26,6 +27,8 @@ export function DialogueView({
   /** 열린 ✨ 상세 (ref:lineId) */
   openRef?: string | null;
   onOpen?: (key: string | null) => void;
+  /** 드래그해서 북마크 문장으로 저장할 때 출처 */
+  bookmark?: { dialogueId: string; title: string };
 }) {
   const orderById = new Map(sentences.map((s) => [s.id, s.aiNumber ?? s.order]));
   const usefulRefs = new Set(useful?.items.map((x) => x.ref) ?? []);
@@ -39,7 +42,15 @@ export function DialogueView({
         const pieces = linePieces(line, useful, usefulRefs);
         const open = openRef && openRef.endsWith(`:${line.id}`) ? itemByRef.get(openRef.slice(0, openRef.length - line.id.length - 1)) : undefined;
         return (
-          <li key={line.id} id={`dl-${line.id}`} className={`flex flex-col gap-1.5 ${isA ? 'items-start' : 'items-end'}`}>
+          <li
+            key={line.id}
+            id={`dl-${line.id}`}
+            className={`flex flex-col gap-1.5 ${isA ? 'items-start' : 'items-end'}`}
+            data-bm-line={line.id}
+            data-bm-ko={line.korean}
+            data-bm-dialogue={bookmark?.dialogueId}
+            data-bm-title={bookmark?.title}
+          >
             <div className={`flex w-full items-start gap-2.5 ${isA ? '' : 'flex-row-reverse'}`}>
               <span
                 className={`mt-1 grid size-8 shrink-0 place-items-center rounded-full text-sm font-bold ${isA ? 'bg-brand text-white' : 'bg-ink/80 text-white'}`}
@@ -54,7 +65,7 @@ export function DialogueView({
                   </p>
                 )}
                 {showEnglish && (
-                  <p className="en text-[16.5px] leading-relaxed text-ink">
+                  <p className="en text-[16.5px] leading-relaxed text-ink" data-bm-en={line.segments.map((s) => s.text).join(' ')}>
                     {pieces.map((pc, i) => {
                       if (!pc.kind || !highlightKeys) return <span key={i}>{pc.text}</span>;
                       if (pc.kind === 'useful')

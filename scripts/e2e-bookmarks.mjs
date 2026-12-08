@@ -1,0 +1,298 @@
+/**
+ * 북마크 문장 E2E — 대화문·암기 화면에서 드래그 저장 → 복습 화면 → 영작 복습(빈칸 70% → 전체 영작) → 지우기 확인
+ * 사용법: npm run build && node scripts/e2e-bookmarks.mjs (외부 서비스·AI 호출 없음)
+ */
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const require = createRequire(import.meta.url);
+const { chromium, devices } = require('playwright');
+
+const SHOTS = 'e2e-screenshots';
+mkdirSync(SHOTS, { recursive: true });
+const PORT = 4223;
+const BASE = `http://localhost:${PORT}`;
+
+function startServer() {
+  const server = spawn(process.execPath, ['node_modules/vite/bin/vite.js', 'preview', '--port', String(PORT), '--strictPort'], {
+    stdio: 'pipe',
+    // ACCESS_CODE를 넣지 않음 = 내 컴퓨터 로컬 모드 (접근 코드 검사 없음)
+    env: { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'ACCESS_CODE')), YOUTUBE_API_KEY: '', YOUTUBE_API_MOCK: '1', AI_GEMINI_MOCK: '1', GEMINI_API_KEY: '', YOUTUBE_QUOTA_FILE: join(tmpdir(), `mes-e2e-bm-quota-${process.pid}.json`) },
+  });
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error('preview server timeout')), 15000);
+    server.stdout.on('data', (d) => {
+      if (String(d).includes(String(PORT))) {
+        clearTimeout(t);
+        resolve(server);
+      }
+    });
+  });
+}
+
+const results = [];
+function check(name, ok, detail = '') {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? '✅' : '❌'} ${name}${detail ? ` — ${detail}` : ''}`);
+}
+
+const NOW = '2026-12-01T09:00:00.000Z';
+const DIALOGUE = {
+  id: 'dlg1', kind: 'combined', videoId: null, sourceVideoIds: ['v1'], orderInVideo: 1, title: 'Day 11 · 커피가 필요해', situation: '피곤한 동료와의 대화', expressionIds: [], generatedBy: 'ai', isFavorite: false, sourceDays: [11],
+  createdAt: NOW, updatedAt: NOW,
+  lines: [
+    { id: 'l1', order: 1, speaker: 'A', korean: '지금 커피 한 잔이 정말 필요해.', segments: [{ kind: 'connector', text: 'I' }, { kind: 'key', text: 'could really use', learningItemId: 'li1' }, { kind: 'connector', text: 'a cup of coffee right now.' }] },
+    { id: 'l2', order: 2, speaker: 'B', korean: '우리 커피 다 떨어졌어.', segments: [{ kind: 'connector', text: 'We' }, { kind: 'key', text: 'ran out of', learningItemId: 'li2' }, { kind: 'connector', text: 'coffee this morning.' }] },
+    { id: 'l3', order: 3, speaker: 'A', korean: '그럼 나가서 좀 사 오자.', segments: [{ kind: 'connector', text: "Then let's" }, { kind: 'key', text: 'go grab', learningItemId: 'li3' }, { kind: 'connector', text: 'some.' }] },
+  ],
+  chunkUsages: [
+    { learningItemId: 'li1', kind: 'core', expressionId: 'e1', text: 'could use', usedAs: 'could really use', dayNumber: 11, videoId: 'v1', meaningInContext: '~이 필요하다', nuance: '', whyUsed: '', example: { en: 'I could use some help with this report.', ko: '이 보고서 좀 도와주면 좋겠어.' } },
+    { learningItemId: 'li2', kind: 'core', expressionId: 'e2', text: 'run out of', usedAs: 'ran out of', dayNumber: 11, videoId: 'v1', meaningInContext: '~이 다 떨어지다', nuance: '', whyUsed: '', example: { en: 'We ran out of milk again.', ko: '우리 우유가 또 떨어졌어.' } },
+    { learningItemId: 'li3', kind: 'core', expressionId: 'e3', text: 'go grab', usedAs: 'go grab', dayNumber: 11, videoId: 'v1', meaningInContext: '가서 ~을 사 오다', nuance: '', whyUsed: '', example: { en: "Let's go grab lunch.", ko: '점심 먹으러 가자.' } },
+  ],
+};
+const li = (id, parts, examples) => ({ id, kind: 'chunk', expressionId: `e${id.slice(2)}`, videoId: 'v1', sourceType: 'day', dayNumber: 11, dialogueId: null, sourceText: null, timestampSec: null, onScreen: false, origin: 'ai_extracted', status: 'confirmed', extractionDraftId: null, legacyKeySentenceId: null, createdAt: NOW, updatedAt: NOW, chunk: { meaningInSentence: '', nuance: '', usage: '', comparison: '', parts, examples } });
+const ITEMS = [
+  li('li1', ['could', 'use'], [{ en: 'You look like you could use a nap.', ko: '너 낮잠이 필요해 보여.' }]),
+  li('li2', ['out of'], [{ en: 'The printer ran out of paper.', ko: '프린터 종이가 다 떨어졌어.' }]),
+  li('li3', ['go grab'], [{ en: 'Do you want to go grab a coffee?', ko: '커피 한잔하러 갈래?' }]),
+];
+
+const seed = (page) =>
+  page.evaluate(
+    ({ DIALOGUE, ITEMS, NOW }) =>
+      new Promise((resolve, reject) => {
+        const req = indexedDB.open('my-english-study');
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction(['videos', 'dialogues', 'learningItems'], 'readwrite');
+          tx.objectStore('videos').add({ id: 'v1', createdAt: NOW, updatedAt: NOW, playlistId: null, youtubeVideoId: 'eNODHkrNuDA', title: '[Day 11] 필요해 I need 말고', url: null, thumbnailUrl: null, durationSec: null /* 길이 모름 + 길이 조회 막음 → Gemini 번호 문장 찾기 안 함 (이 테스트는 AI 0회 확인) */, orderIndex: 0, randomOrderKey: 0, status: 'learning', completedAt: null, sources: [{ kind: 'manual', addedAt: NOW }], channelTitle: null, captionCheck: null, metadataSource: 'manual' });
+          tx.objectStore('dialogues').add(DIALOGUE);
+          ITEMS.forEach((i) => tx.objectStore('learningItems').add(i));
+          tx.oncomplete = () => (db.close(), resolve(true));
+          tx.onerror = () => reject(tx.error);
+        };
+        req.onerror = () => reject(req.error);
+      }),
+    { DIALOGUE, ITEMS, NOW },
+  );
+
+
+const readMarks = (page) =>
+  page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const req = indexedDB.open('my-english-study');
+        req.onsuccess = () => {
+          const db = req.result;
+          const r = db.transaction('appMeta').objectStore('appMeta').get('reviewBookmarks');
+          r.onsuccess = () => (db.close(), resolve(r.result?.value?.items ?? {}));
+        };
+      }),
+  );
+
+/** 글자 위치로 드래그 선택을 만든다 (아이패드에서 길게 눌러 고르는 것과 같은 결과: 문서 선택 영역) */
+const select = (page, a, b) =>
+  page.evaluate(
+    ({ a, b }) => {
+      const at = (sel, off) => {
+        const el = document.querySelectorAll(sel)[sel.includes('|') ? 0 : 0];
+        const full = el.textContent;
+        let pos = off < 0 ? full.length + off : off;
+        const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let n;
+        while ((n = w.nextNode())) {
+          if (pos <= n.textContent.length) return [n, pos];
+          pos -= n.textContent.length;
+        }
+        throw new Error('offset');
+      };
+      const [sn, so] = at(a.sel, a.off);
+      const [en, eo] = at(b.sel, b.off);
+      const r = document.createRange();
+      r.setStart(sn, so);
+      r.setEnd(en, eo);
+      const s = window.getSelection();
+      s.removeAllRanges();
+      s.addRange(r);
+      return s.toString();
+    },
+    { a, b },
+  );
+
+const server = await startServer();
+const browser = await chromium.launch();
+const errors = [];
+let aiCalls = 0;
+try {
+  const ctx = await browser.newContext({ ...devices['iPad (gen 7)'] });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(`console: ${m.text()}`));
+  page.on('request', (r) => r.url().includes('/api/ai/') && aiCalls++);
+  await page.goto(`${BASE}/settings`);
+  await page.locator('main').first().waitFor();
+  await page.waitForTimeout(500);
+  await seed(page);
+
+  // ── 1. 대화문에서 드래그 → 저장 버튼 ──
+  await page.goto(`${BASE}/dialogues/dlg1`);
+  const l1 = '#dl-l1 [data-bm-en]';
+  await page.locator(l1).waitFor();
+  check('처음에는 저장 버튼 없음', (await page.getByTestId('bookmark-bar').count()) === 0);
+  // "c|ould really use a cup of coff|ee" — 단어 중간에서 시작·끝
+  const full1 = await page.locator(l1).textContent();
+  const raw = await select(page, { sel: l1, off: full1.indexOf('ould') }, { sel: l1, off: full1.indexOf('coffee') + 4 });
+  await page.getByTestId('bookmark-bar').waitFor({ timeout: 3000 }).catch(() => undefined);
+  const preview = (await page.getByTestId('bookmark-preview').textContent().catch(() => '')) ?? '';
+  check('영어를 드래그하면 화면 아래 "북마크 문장으로 저장" · 단어 끝까지 넓혀서 보여 줌', preview === 'could really use a cup of coffee', `선택 "${raw}" → "${preview}"`);
+  await page.screenshot({ path: `${SHOTS}/bm-01-select.png` });
+  await page.getByTestId('bookmark-save').click();
+  await page.waitForTimeout(400);
+  let marks = await readMarks(page);
+  let list = Object.values(marks);
+  check(
+    '저장: 고른 영어 그대로 + 그 줄 영어·한국어 뜻 + 대화문 출처, 1단계(빈칸 70%) · 오늘 복습',
+    list.length === 1 && list[0].text === 'could really use a cup of coffee' && list[0].contextEn === 'I could really use a cup of coffee right now.' && list[0].contextKo === '지금 커피 한 잔이 정말 필요해.' && list[0].dialogueId === 'dlg1' && list[0].level === 1 && !!list[0].review.nextReviewAt,
+    JSON.stringify(list[0] ?? {}).slice(0, 200),
+  );
+  check('저장 후 선택이 풀리고 버튼이 사라짐', (await page.getByTestId('bookmark-bar').count()) === 0);
+
+  // 같은 문장 다시 → 이미 저장
+  await select(page, { sel: l1, off: full1.indexOf('could') }, { sel: l1, off: full1.indexOf('coffee') + 6 });
+  await page.getByTestId('bookmark-save').click();
+  await page.getByText('이미 저장한 문장이에요').waitFor({ timeout: 3000 }).catch(() => undefined);
+  check('같은 문장을 다시 고르면 "이미 저장한 문장이에요" (하나만)', (await page.getByText('이미 저장한 문장이에요').count()) > 0 && Object.keys(await readMarks(page)).length === 1);
+
+  // 2번 줄 전체(영어 + 한국어 뜻까지)를 고름 → 영어만 저장
+  await select(page, { sel: '#dl-l2', off: 0 }, { sel: '#dl-l2', off: -1 });
+  await page.getByTestId('bookmark-save').click();
+  await page.waitForTimeout(400);
+  list = Object.values(await readMarks(page));
+  const m2 = list.find((x) => x.lineIds?.includes('l2'));
+  check('한국어 뜻까지 함께 골라도 영어만 저장 (뜻은 따로)', m2?.text === 'We ran out of coffee this morning.' && m2?.contextKo === '우리 커피 다 떨어졌어.', m2?.text);
+
+  // 한국어만 고르면 버튼 없음
+  await select(page, { sel: '#dl-l3 p.text-muted', off: 0 }, { sel: '#dl-l3 p.text-muted', off: -1 });
+  await page.waitForTimeout(500);
+  check('한국어만 고르면 저장 버튼이 뜨지 않음', (await page.getByTestId('bookmark-bar').count()) === 0);
+  await page.evaluate(() => window.getSelection().removeAllRanges());
+
+  // 암기 화면에서도
+  await page.goto(`${BASE}/dialogues/dlg1/memorize`);
+  await page.getByTestId('memorize-line').first().waitFor();
+  const ml = '[data-bm-line="l3"] [data-bm-en]';
+  const full3 = await page.locator(ml).textContent();
+  await select(page, { sel: ml, off: full3.indexOf('go') }, { sel: ml, off: full3.length });
+  await page.getByTestId('bookmark-save').click();
+  await page.waitForTimeout(400);
+  list = Object.values(await readMarks(page));
+  check('암기 화면에서도 드래그 저장', list.some((x) => x.text === 'go grab some.' && x.contextKo === '그럼 나가서 좀 사 오자.'), list.map((x) => x.text).join(' | '));
+
+  // ── 2. 복습 화면 ──
+  await page.goto(`${BASE}/review`);
+  const rv = page.getByTestId('review-bookmarks');
+  await rv.waitFor();
+  check('복습 화면에 "오늘 영작할 북마크 문장 3개"', /3개/.test(await rv.innerText()) && /빈칸 70% 3개/.test(await rv.innerText()));
+
+  // ── 3. 영작 복습 ──
+  await page.goto(`${BASE}/bookmarks`);
+  check('북마크 문장 화면: 오늘 영작 복습 3개 · 목록 3개', (await page.getByTestId('bookmark-due-count').innerText()) === '오늘 영작 복습 3개' && (await page.getByTestId('bookmark-row').count()) === 3);
+  await page.screenshot({ path: `${SHOTS}/bm-02-list.png`, fullPage: true });
+  await page.getByTestId('bookmark-start').click();
+  const q = page.getByTestId('bookmark-question');
+  await q.waitFor();
+  const answers = {};
+  for (const x of Object.values(await readMarks(page))) answers[x.contextKo] = x;
+  const rated = [];
+  for (let i = 0; i < 3; i++) {
+    const prompt = await page.getByTestId('bookmark-prompt').innerText();
+    const item = answers[prompt];
+    const blanks = await page.getByTestId('bookmark-blank').count();
+    const words = item.text.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)*/g).length;
+    const expectBlank = words === 1 ? 1 : Math.min(words - 1, Math.max(1, Math.round(words * 0.7)));
+    check(`문제 ${i + 1}: 한국어 뜻 + 고른 부분 단어 ${words}개 중 ${expectBlank}개(70%) 빈칸 · 나머지 줄은 문맥`, blanks === expectBlank, `빈칸 ${blanks} · ${await page.getByTestId('bookmark-cloze').innerText()}`);
+    if (i === 0) await page.screenshot({ path: `${SHOTS}/bm-03-question.png` });
+    if (i === 0) {
+      await page.getByTestId('bookmark-input').fill(item.text.toUpperCase());
+      await page.getByTestId('bookmark-check').click();
+      const auto = await page.getByTestId('bookmark-auto').innerText();
+      check('정답 확인: 대소문자 무시 100% · "확실히 외웠어요"를 추천', /100% 맞음/.test(auto) && (await page.getByTestId('bookmark-rate-easy').getAttribute('class')).includes('bg-'), auto);
+      await page.screenshot({ path: `${SHOTS}/bm-04-checked.png` });
+      await page.getByTestId('bookmark-rate-easy').click();
+      rated.push([item.id, 'easy']);
+    } else if (i === 1) {
+      await page.getByTestId('bookmark-input').fill('we out coffee');
+      await page.getByTestId('bookmark-check').click();
+      const ans = await page.getByTestId('bookmark-answer').innerHTML();
+      check('놓친 단어는 빨간색으로 표시', /text-danger/.test(ans));
+      await page.getByTestId('bookmark-rate-wrong').click();
+      rated.push([item.id, 'wrong']);
+    } else {
+      await page.getByTestId('bookmark-check').click();
+      check('말로 해 봤어요 → 정답만 보여 줌', (await page.getByTestId('bookmark-answer').innerText()) === item.text);
+      await page.getByTestId('bookmark-rate-hard').click();
+      rated.push([item.id, 'hard']);
+    }
+    await page.waitForTimeout(300);
+  }
+  await page.getByTestId('bookmark-summary').waitFor();
+  check('마치면 결과 요약', /1 \/ 3 확실히 외웠어요/.test(await page.getByTestId('bookmark-summary').innerText()));
+  marks = await readMarks(page);
+  const [easyId] = rated.find((r) => r[1] === 'easy');
+  const [wrongId] = rated.find((r) => r[1] === 'wrong');
+  const [hardId] = rated.find((r) => r[1] === 'hard');
+  const hrs = (iso) => (Date.parse(iso) - Date.now()) / 3600000;
+  check('확실히 → 2단계(전체 영작) · 1일 뒤', marks[easyId].level === 2 && Math.abs(hrs(marks[easyId].review.nextReviewAt) - 24) < 1);
+  check('틀림 → 1단계 그대로 · 10분 뒤 다시', marks[wrongId].level === 1 && hrs(marks[wrongId].review.nextReviewAt) * 60 < 11);
+  check('겨우 → 1단계 그대로 · 1일 뒤', marks[hardId].level === 1 && Math.abs(hrs(marks[hardId].review.nextReviewAt) - 24) < 1);
+  await page.getByTestId('bookmark-done').click();
+  check('목록: 오늘 남은 복습 0개 (틀린 문장은 10분 뒤)', (await page.getByTestId('bookmark-due-count').innerText()) === '오늘 영작 복습 0개');
+
+  // 2단계 문제 모양: 시간을 하루 넘겨서 확인
+  await page.evaluate((id) => new Promise((resolve) => {
+    const req = indexedDB.open('my-english-study');
+    req.onsuccess = () => {
+      const db = req.result;
+      const tx = db.transaction('appMeta', 'readwrite');
+      const st = tx.objectStore('appMeta');
+      const g = st.get('reviewBookmarks');
+      g.onsuccess = () => {
+        const v = g.result.value;
+        v.items[id].review.nextReviewAt = new Date(Date.now() - 1000).toISOString();
+        st.put({ key: 'reviewBookmarks', value: v });
+      };
+      tx.oncomplete = () => (db.close(), resolve(true));
+    };
+  }), easyId);
+  await page.reload();
+  await page.getByTestId('bookmark-start').click();
+  await q.waitFor();
+  check('2단계 문제: 고른 부분 전체가 빈칸 (전체 영작)', (await q.getAttribute('data-level')) === '2' && (await page.getByTestId('bookmark-blank').count()) === marks[easyId].text.match(/[A-Za-z0-9]+/g).length && /I/.test(await page.getByTestId('bookmark-cloze').innerText()));
+  await page.screenshot({ path: `${SHOTS}/bm-05-level2.png` });
+  await page.getByRole('button', { name: '그만하기' }).click();
+
+  // ── 4. 지우기는 확인 후 ──
+  const before = Object.values(await readMarks(page)).filter((x) => !x.removedAt).length;
+  await page.getByTestId('bookmark-remove').first().click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).click();
+  check('지우기 → 취소하면 그대로', Object.values(await readMarks(page)).filter((x) => !x.removedAt).length === before);
+  await page.getByTestId('bookmark-remove').first().click();
+  await page.getByRole('alertdialog').getByRole('button', { name: '지우기', exact: true }).click();
+  await page.waitForTimeout(300);
+  check('지우기 → 확인하면 목록에서 빠짐 (기록은 지움 표시만)', Object.values(await readMarks(page)).filter((x) => !x.removedAt).length === before - 1 && Object.keys(await readMarks(page)).length === 3 && (await page.getByTestId('bookmark-row').count()) === before - 1);
+
+  check('AI 호출 0회', aiCalls === 0, `${aiCalls}`);
+  check('콘솔·페이지 오류 없음', errors.length === 0, errors.slice(0, 3).join(' / '));
+} catch (e) {
+  check('실행 중 오류 없음', false, String(e?.stack ?? e).slice(0, 400));
+} finally {
+  await browser.close();
+  server.kill();
+}
+const ok = results.filter((r) => r.ok).length;
+console.log(`${ok}/${results.length} 통과`);
+process.exit(ok === results.length ? 0 : 1);

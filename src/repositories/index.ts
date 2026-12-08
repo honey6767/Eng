@@ -4,6 +4,7 @@ import { createBackupStore, createSnapshotStore } from './backupStore';
 import { createExtractionStore } from './extractionStore';
 import { createContentStore } from './contentStore';
 import { createMistakeStore, readPracticeSources } from './mistakeStore';
+import { createBookmarkStore } from './bookmarkStore';
 import type { Repositories } from './types';
 
 /**
@@ -26,4 +27,7 @@ export const contentStore = createContentStore(db);
 
 /** 틀린 표현 보관함 (appMeta 'mistakeBox' — 스키마 변경 없음) */
 export const mistakeStore = createMistakeStore(db);
+
+/** 북마크 문장 (appMeta 'reviewBookmarks' — 스키마 변경 없음) */
+export const bookmarkStore = createBookmarkStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

@@ -6,6 +6,7 @@ import { MOBILE_TABS, MORE_PATHS, NAV_ITEMS, SECONDARY_NAV } from './navItems';
 import { Link } from 'react-router-dom';
 import { startAutoSync } from '@/services/sync';
 import { relativeSyncLabel, useSyncView } from '@/components/settings/SyncPanel';
+import { SelectionSaver } from '@/components/bookmarks/SelectionSaver';
 
 /** 사이드바 아래: 학습 기록이 어디에 저장되는지 */
 function SyncNote() {
@@ -90,6 +91,7 @@ export function AppShell() {
         <main className="mx-auto w-full max-w-5xl px-4 pt-5 pb-32 sm:px-6 sm:pt-7 lg:px-10 lg:pt-10 lg:pb-16">
           <Outlet />
         </main>
+        <SelectionSaver />
       </div>
 
       {/* 좁은 화면(iPad 세로 포함) 하단 탭 */}

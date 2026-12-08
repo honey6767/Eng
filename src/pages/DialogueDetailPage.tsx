@@ -102,7 +102,7 @@ export function DialogueDetailPage() {
           </div>
 
           <Card className="p-4 sm:p-5">
-            <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys={highlight} useful={useful.model} openRef={openRef} onOpen={setOpenRef} />
+            <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys={highlight} useful={useful.model} openRef={openRef} onOpen={setOpenRef} bookmark={{ dialogueId: dialogue.id, title: dialogue.title }} />
             <div className="mt-4 border-t border-line pt-3">
               {dialogue.generatedBy === 'ai' ? (
                 <UsefulPanel dialogue={dialogue} useful={useful} onOpen={(k) => {
