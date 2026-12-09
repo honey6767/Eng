@@ -28,8 +28,6 @@ export const SECONDARY_NAV: { title: string; items: NavItem[] }[] = [
   {
     title: '내 기록',
     items: [
-      { to: '/bookmarks', label: '북마크 문장', icon: 'bookmark' },
-      { to: '/mistakes', label: '틀린 표현 보관함', icon: 'inbox' },
       { to: '/favorites', label: '즐겨찾기', icon: 'star' },
     ],
   },
@@ -43,4 +41,7 @@ export const SECONDARY_NAV: { title: string; items: NavItem[] }[] = [
 export const MOBILE_TABS: NavItem[] = [...NAV_ITEMS, { to: '/more', label: '더보기', icon: 'more' }];
 
 /** '더보기' 탭이 활성으로 보일 경로 */
-export const MORE_PATHS = ['/more', '/videos', '/expressions', '/extraction', '/days', '/mistakes', '/bookmarks', '/practice', '/favorites', '/settings'];
+export const MORE_PATHS = ['/more', '/videos', '/expressions', '/extraction', '/days', '/favorites', '/settings'];
+
+/** '복습' 탭이 활성으로 보일 경로 — 북마크·틀린 표현 보관함은 복습 탭 하나로 합쳤다 */
+export const REVIEW_PATHS = ['/review', '/bookmarks', '/mistakes', '/practice'];

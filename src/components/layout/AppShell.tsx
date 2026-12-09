@@ -2,7 +2,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { Toki } from '@/components/brand/Toki';
-import { MOBILE_TABS, MORE_PATHS, NAV_ITEMS, SECONDARY_NAV } from './navItems';
+import { MOBILE_TABS, MORE_PATHS, NAV_ITEMS, REVIEW_PATHS, SECONDARY_NAV } from './navItems';
 import { Link } from 'react-router-dom';
 import { startAutoSync } from '@/services/sync';
 import { relativeSyncLabel, useSyncView } from '@/components/settings/SyncPanel';
@@ -51,7 +51,7 @@ export function AppShell() {
   // 앱 준비가 끝난 뒤(이 화면이 보일 때) 자동 동기화 시작 — 켜지 않은 기기는 아무것도 보내지 않는다
   useEffect(() => startAutoSync(), []);
 
-  const isActive = (to: string) => (to === '/' ? pathname === '/' : pathname.startsWith(to));
+  const isActive = (to: string) => (to === '/' ? pathname === '/' : to === '/review' ? REVIEW_PATHS.some((p) => pathname.startsWith(p)) : pathname.startsWith(to));
 
   return (
     <div className="min-h-dvh lg:flex">
@@ -61,7 +61,7 @@ export function AppShell() {
         <nav className="mt-7 flex flex-col gap-4" aria-label="주 메뉴">
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive: a }) => navClass(a)}>
+              <NavLink key={item.to} to={item.to} end={item.to === '/'} className={({ isActive: a }) => navClass(item.to === '/review' ? isActive(item.to) : a)}>
                 <Icon name={item.icon} className="size-5" />
                 {item.label}
               </NavLink>
@@ -101,7 +101,8 @@ export function AppShell() {
             const active = tab.to === '/more' ? MORE_PATHS.some((p) => pathname.startsWith(p)) : isActive(tab.to);
             return (
               <li key={tab.to} className="flex-1">
-                <NavLink
+                {/* NavLink는 자기 주소일 때만 aria-current를 붙이므로, 묶인 경로(복습·더보기)까지 맞게 표시하려고 Link */}
+                <Link
                   to={tab.to}
                   aria-current={active ? 'page' : undefined}
                   className={`flex min-h-14 flex-col items-center justify-center gap-0.5 pt-2 pb-1 text-xs font-bold ${
@@ -110,7 +111,7 @@ export function AppShell() {
                 >
                   <Icon name={tab.icon} className="size-6" />
                   {tab.label}
-                </NavLink>
+                </Link>
               </li>
             );
           })}

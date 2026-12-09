@@ -69,6 +69,13 @@ describe('통합 복습 보관함 — 옮기기(처음)', () => {
 });
 
 describe('통합 복습 보관함 — 계속 맞추기', () => {
+  it('틀린 줄에서 자동으로 들어온 북마크는 📌가 아님 (직접 고른 것만)', () => {
+    const auto = bm({ id: 'bm|we ran out of coffee this morning', text: L2, contextEn: L2, lineIds: ['l2'], autoFromMistake: true, fromMistake: 'd1|line|we ran out of coffee this morning' });
+    const it = run({}, [auto], [mk({ id: 'd1|line|we ran out of coffee this morning', kind: 'line', text: L2, usedAs: L2 })]).changed[0];
+    expect(it).toMatchObject({ isBookmarked: false, wrongCount: 3, sources: { bookmarkIds: [auto.id] } });
+    expect(run({}, [{ ...auto, autoFromMistake: false }], []).changed[0].isBookmarked).toBe(true);
+  });
+
   it('다시 맞춰도 바뀐 것 없음 · 복습 결과(숙련도·복습일)는 그대로 · Chunk 노트가 오면 Chunk만 더함', () => {
     let items = toMap(run({}, [bm()], [mk()]).changed);
     expect(run(items, [bm()], [mk()]).changed).toEqual([]);
@@ -132,6 +139,11 @@ describe('통합 복습 보관함 — 저장소(실제 DB)', () => {
       [L1, true, 0, 'could use'],
       [L2, false, 1, 'run out of'],
     ]);
+    // 틀린 줄의 자동 북마크를 직접 저장 → 내 북마크로
+    await bookmarks.syncMistakeLines(await mistakes.list());
+    expect((await bookmarks.get('bm|we ran out of coffee this morning'))?.autoFromMistake).toBe(true);
+    expect(await bookmarks.add({ text: L2, contextEn: L2, contextKo: '', start: 0, dialogueId: 'd1', dialogueTitle: 'T', lineIds: ['l2'] })).toEqual({ id: 'bm|we ran out of coffee this morning', result: 'added' });
+    expect((await bookmarks.get('bm|we ran out of coffee this morning'))?.autoFromMistake).toBe(false);
     const r = await items.rate(list[0].id, 'easy');
     expect(r?.masteryLevel).toBe(1);
     expect(SYNCED_META_KEYS.has(REVIEW_ITEMS_KEY)).toBe(true);

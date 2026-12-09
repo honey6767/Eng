@@ -55,7 +55,7 @@ export function PracticePage() {
       if (!d) return null;
       return { questions: buildDialoguePractice(d, ctx, mistakes, 5, asked.current), title: `실전 영작 · ${d.title}`, back: { to: `/dialogues/${d.id}/memorize`, label: '5단계 암기' }, openMistakes };
     }
-    return { questions: buildBoxPractice(mistakes, ctx, 5, asked.current), title: '실전 영작 · 틀린 표현 보관함', back: { to: '/mistakes', label: '보관함' }, openMistakes };
+    return { questions: buildBoxPractice(mistakes, ctx, 5, asked.current), title: '실전 영작 · 틀린 표현 보관함', back: { to: '/review', label: '복습' }, openMistakes };
   }, [dialogueId]);
 
   useEffect(() => {
@@ -77,7 +77,7 @@ export function PracticePage() {
   if (loaded === null || (!dialogueId && !fromBox)) {
     return (
       <div className="space-y-4">
-        <PageHeader title="실전 영작" back={{ to: '/mistakes', label: '보관함' }} />
+        <PageHeader title="실전 영작" back={{ to: '/review', label: '복습' }} />
         <Card>
           <EmptyState icon="alert" title="대화문을 찾을 수 없어요" />
         </Card>
@@ -259,7 +259,7 @@ function PracticeSummary({ questions, grades, back, onAgain }: { questions: Prac
         <Button onClick={onAgain} data-testid="practice-again">
           5문제 더 하기
         </Button>
-        <LinkButton to="/mistakes" variant="secondary">
+        <LinkButton to="/review?filter=wrong" variant="secondary">
           보관함 보기
         </LinkButton>
         <LinkButton to={back.to} variant="ghost">

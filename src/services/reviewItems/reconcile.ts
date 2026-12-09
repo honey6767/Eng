@@ -98,7 +98,8 @@ function derived(id: string, g: Group, notes: Record<string, BookmarkNote>, dial
     dialogueTitle: ms[0]?.dialogueTitle || bs.find((b) => b.dialogueTitle)?.dialogueTitle || d?.title || '',
     lineIds,
     wrongCount: ms.reduce((n, m) => n + m.wrongCount, 0),
-    isBookmarked: bs.length > 0,
+    // '✗ 이 줄 틀렸어요'로 자동으로 들어온 북마크는 📌가 아님 (사용자가 직접 고른 것만)
+    isBookmarked: bs.some((b) => !b.autoFromMistake),
     sources: { bookmarkIds: bs.map((b) => b.id), mistakeIds: ms.map((m) => m.id) },
     lastWrongAt: lastWrong,
   };

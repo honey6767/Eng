@@ -522,6 +522,46 @@ try {
   check('같은 줄의 북마크 + 틀린 줄 → 한 항목 (📌 + 🔥) · 핵심 Chunk · 출처 Day 11', !!l1item && l1item.isBookmarked && l1item.wrongCount >= 1 && l1item.coreChunk === 'could use' && l1item.sourceDay === 11 && [0, 1, 2, 3].includes(l1item.masteryLevel) && !!l1item.nextReviewDate, JSON.stringify(l1item ?? {}).slice(0, 220));
   check('옮겨도 원래 북마크·틀린 표현 기록은 그대로', JSON.stringify([await readMeta(page, 'reviewBookmarks'), await readMeta(page, 'mistakeBox')]) === srcBefore);
 
+  // ── 8. 통합 복습 탭 화면 ──
+  await page.goto(`${BASE}/review`);
+  await page.getByTestId('ri-list').waitFor();
+  const chip = async (k) => Number((await page.getByTestId(`ri-filter-${k}`).innerText()).match(/(\d+)\s*$/)?.[1] ?? -1);
+  const liveItems = Object.values(await readMeta(page, 'reviewItems')).filter((x) => !x.removedAt);
+  check('복습 탭: 필터 칩 4개 (전체·자주 틀린 표현·기억하고 싶은 표현·마스터 완료) + 개수', (await chip('all')) === liveItems.length && (await chip('wrong')) === liveItems.filter((x) => x.wrongCount > 0).length && (await chip('bookmark')) === liveItems.filter((x) => x.isBookmarked).length && (await chip('master')) === 0 && (await page.getByTestId('ri-card').count()) === liveItems.length, `전체 ${await chip('all')} · 틀림 ${await chip('wrong')} · 북마크 ${await chip('bookmark')}`);
+  const l1card = page.getByTestId('ri-card').filter({ hasText: full });
+  const l1text = await l1card.innerText();
+  check('카드: 🔥 n회 틀림 · 📌 북마크 · 핵심 표현 · Day · 숙련도', /🔥 \d+회 틀림/.test(l1text) && l1text.includes('📌 북마크') && (await l1card.getByTestId('ri-core').innerText()) === 'could use' && l1text.includes('Day 11') && (await l1card.getByTestId('ri-mastery').count()) === 1, l1text.replace(/\n/g, ' / ').slice(0, 200));
+  await l1card.getByTestId('ri-details').locator('summary').click();
+  check('카드 펼치기: Chunk 설명·상황 예문', /Chunk \d개/.test(await l1card.getByTestId('ri-details').innerText()));
+  await page.screenshot({ path: `${SHOTS}/bm-10-review-tab.png`, fullPage: true });
+  await page.getByTestId('ri-filter-wrong').click();
+  await page.waitForTimeout(400);
+  check('자주 틀린 표현 필터 → 틀린 문장만 · 주소에 남음', page.url().endsWith('/review?filter=wrong') && (await page.getByTestId('ri-card').count()) === (await chip('wrong')) && (await page.getByTestId('ri-card').allInnerTexts()).every((t) => /🔥/.test(t)), `${page.url()} · 카드 ${await page.getByTestId('ri-card').count()} · 칩 ${await chip('wrong')} · ${(await page.getByTestId('ri-card').allInnerTexts()).map((t) => t.slice(0, 40).replace(/\n/g, ' ')).join(' | ')}`);
+  await page.getByTestId('ri-filter-bookmark').click();
+  await page.waitForTimeout(400);
+  const l2card = page.getByTestId('ri-card').filter({ hasText: 'We ran out of coffee this morning.' });
+  // 틀린 기록이 없는 북마크 해제 → 확인 (취소하면 그대로)
+  await l2card.getByTestId('ri-bookmark').click();
+  await page.getByRole('button', { name: '취소' }).click();
+  await page.waitForTimeout(300);
+  check('틀린 기록 없는 문장의 북마크 해제 → 먼저 확인 · 취소하면 그대로', (await l2card.count()) === 1);
+  await l2card.getByTestId('ri-bookmark').click();
+  await page.getByRole('button', { name: '해제하기' }).click();
+  await page.waitForTimeout(800);
+  const l2item = Object.values(await readMeta(page, 'reviewItems')).find((x) => x.sentence === 'We ran out of coffee this morning.');
+  check('확인하면 북마크 해제 → 보관함에서 빠짐 (지움 표시만)', (await l2card.count()) === 0 && !!l2item?.removedAt);
+  await page.getByTestId('ri-filter-all').click();
+  await page.waitForTimeout(400);
+  await page.getByTestId('ri-card').filter({ hasText: full }).getByTestId('ri-remove').click();
+  await page.getByRole('button', { name: '취소' }).click();
+  check('지우기 → 취소하면 그대로', (await page.getByTestId('ri-card').filter({ hasText: full }).count()) === 1);
+  // 메뉴: 북마크·틀린 표현 보관함 메뉴는 없고, 그 화면에서도 복습 탭이 켜짐
+  await page.goto(`${BASE}/more`);
+  const more = await page.locator('main').innerText();
+  await page.goto(`${BASE}/bookmarks`);
+  const tabOn = await page.locator('nav[aria-label="하단 메뉴"] a[aria-current="page"]').innerText();
+  check('메뉴: 북마크 문장·틀린 표현 보관함은 복습 탭 하나로 (더보기에 없음 · 그 화면에서 복습 탭 켜짐)', !more.includes('북마크 문장') && !more.includes('틀린 표현 보관함') && tabOn.includes('복습'), tabOn);
+
   const counts = Object.fromEntries(Object.entries(aiKeys).map(([k, v]) => [k, v.size]));
   const want = { bmexamples: hadL2 ? 2 : 3, sentcheck: 1, ask: 1 };
   check('AI 요청은 Chunk·예문(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회 + 질문 1회뿐', JSON.stringify(counts) === JSON.stringify(want), `${JSON.stringify(counts)} (기대 ${JSON.stringify(want)})`);

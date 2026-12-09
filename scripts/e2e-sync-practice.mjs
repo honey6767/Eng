@@ -212,11 +212,14 @@ try {
   await A.page.getByTestId('practice-question').waitFor();
   check('A: 5문제 더 하기 → 다른 문제부터', (await A.page.getByTestId('practice-prompt').innerText()) !== prompt1);
 
+  // 예전 보관함 주소 → 복습 탭 통합 보관함 '자주 틀린 표현'으로
   await A.page.goto(`${BASE}/mistakes`);
-  await A.page.getByTestId('mistake-list').waitFor();
-  const cardsA = await A.page.getByTestId('mistake-card').count();
-  check('A: 보관함 화면 = 3개 (Chunk·줄·영작에서 틀린 표현)', cardsA === 3, `${cardsA}개`);
-  await A.page.screenshot({ path: `${SHOTS}/sync-5-mistakes.png`, fullPage: true });
+  await A.page.getByTestId('ri-list').waitFor();
+  const fireSum = async (page) => (await page.getByTestId('ri-card').allInnerTexts()).reduce((n, t) => n + Number(t.match(/🔥 (\d+)회 틀림/)?.[1] ?? 0), 0);
+  const cardsA = await A.page.getByTestId('ri-card').count();
+  const sentA = (await A.page.getByTestId('ri-sentence').allInnerTexts()).sort();
+  check('A: 예전 보관함 주소 → 복습 탭 · 틀린 표현 3개(Chunk·줄·영작)가 문장별로 합쳐 🔥 3회', A.page.url().endsWith('/review?filter=wrong') && cardsA >= 2 && cardsA <= 3 && (await fireSum(A.page)) === 3, `${cardsA}개 · 🔥 ${await fireSum(A.page)}`);
+  await A.page.screenshot({ path: `${SHOTS}/sync-5-review-items.png`, fullPage: true });
 
   // 동기화 켜기 (서버 비어 있음 → 올리기)
   await A.page.goto(`${BASE}/settings#sync`);
@@ -239,25 +242,30 @@ try {
   check('B: 학습 기록이 없어 ‘서버 기록 받기’를 제안', (await B.page.getByTestId('sync-download').count()) === 1, choicesB.split('\n')[0]);
   await B.page.getByTestId('sync-download').click();
   await B.page.getByTestId('sync-joined').waitFor();
-  await B.page.goto(`${BASE}/mistakes`);
-  await B.page.getByTestId('mistake-list').waitFor();
-  check('B: 보관함이 A와 같음 (3개)', (await B.page.getByTestId('mistake-card').count()) === 3);
+  await B.page.goto(`${BASE}/review?filter=wrong`);
+  await B.page.getByTestId('ri-list').waitFor({ timeout: 8000 });
+  check('B: 통합 보관함이 A와 같음', JSON.stringify((await B.page.getByTestId('ri-sentence').allInnerTexts()).sort()) === JSON.stringify(sentA) && (await fireSum(B.page)) === 3);
   await B.page.goto(`${BASE}/dialogues/dlg1/memorize`);
   await B.page.getByTestId('memorize-page').waitFor();
   check('B: 대화문 진도도 받음 (5단계 완료 → 마무리 카드)', (await B.page.getByTestId('finish-practice').count()) === 1);
   check('B: 사이드바에 동기화 상태', (await B.page.getByTestId('sync-note').innerText()).includes('동기화'));
   await B.page.screenshot({ path: `${SHOTS}/sync-7-deviceB.png` });
 
-  // B에서 '다 외웠어요' → 자동 동기화(5초) → A에서 받기
-  await B.page.goto(`${BASE}/mistakes`);
-  await B.page.getByTestId('mistake-resolve').first().click();
+  // B에서 📌 북마크 → 자동 동기화(5초) → A에서 받기
+  await B.page.goto(`${BASE}/review?filter=wrong`);
+  // 틀린 줄은 자동 북마크가 있어도 📌가 아님 → 북마크 안 된 카드에서 직접 📌
+  const plainB = B.page.getByTestId('ri-card').filter({ has: B.page.locator('[data-testid="ri-bookmark"][aria-pressed="false"]') });
+  check('B: 틀린 문장은 직접 북마크하기 전엔 📌가 아님', (await plainB.count()) === (await B.page.getByTestId('ri-card').count()));
+  const firstB = await plainB.first().getByTestId('ri-sentence').innerText();
+  await plainB.first().getByTestId('ri-bookmark').click();
   await B.page.waitForTimeout(7000);
   await A.page.goto(`${BASE}/settings#sync`);
   await A.page.getByTestId('sync-now').click();
   await A.page.waitForTimeout(1500);
-  await A.page.goto(`${BASE}/mistakes`);
-  await A.page.getByTestId('mistake-list').waitFor();
-  check('A: B에서 ‘다 외웠어요’ 한 것을 받음 (복습할 표현 2개)', (await A.page.getByTestId('mistake-card').count()) === 2, `${await A.page.getByTestId('mistake-card').count()}`);
+  await A.page.goto(`${BASE}/review?filter=bookmark`);
+  await A.page.getByTestId('ri-list').waitFor({ timeout: 8000 }).catch(() => {});
+  const bmA = await A.page.getByTestId('ri-sentence').allInnerTexts();
+  check('A: B에서 📌 북마크한 것을 받음 (기억하고 싶은 표현)', bmA.length === 1 && bmA[0] === firstB && (await A.page.getByTestId('ri-card').innerText()).includes('📌 북마크'), JSON.stringify(bmA));
 
   // 한꺼번에 지우기 보호: A에서 학습 기록 40개 지우기
   await A.page.evaluate(

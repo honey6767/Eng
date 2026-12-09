@@ -154,8 +154,13 @@ export function createBookmarkStore(db: StudyDatabase, now: () => Date = () => n
       if (!normKey(text)) throw new Error('영어 문장을 골라 주세요.');
       return update((box, t) => {
         const cur = box.items[id];
-        if (cur && !cur.removedAt) return { id, result: 'exists' as const };
         const iso = t.toISOString();
+        // 틀린 줄에서 자동으로 들어온 북마크를 직접 저장 → 내가 고른 북마크로 (복습 기록은 그대로)
+        if (cur && !cur.removedAt && cur.autoFromMistake) {
+          box.items[id] = { ...cur, autoFromMistake: false, updatedAt: iso };
+          return { id, result: 'added' as const };
+        }
+        if (cur && !cur.removedAt) return { id, result: 'exists' as const };
         // 저장하자마자 오늘 복습 목록에 (그 뒤로는 복습 규칙대로)
         const review = { ...createReviewState('sentence', id), nextReviewAt: iso };
         box.items[id] = {

@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from '@/components/layout/AppShell';
 import { ConfirmProvider } from '@/hooks/useConfirm';
 import { ToastProvider } from '@/hooks/useToast';
@@ -22,7 +22,6 @@ import { ExtractionPage } from '@/pages/ExtractionPage';
 import { DraftReviewPage } from '@/pages/DraftReviewPage';
 import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
-import { MistakesPage } from '@/pages/MistakesPage';
 import { BookmarksPage } from '@/pages/BookmarksPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
@@ -74,7 +73,8 @@ export default function App() {
             <Route path="review" element={<ReviewPage />} />
             <Route path="expressions" element={<ExpressionsPage />} />
             <Route path="favorites" element={<FavoritesPage />} />
-            <Route path="mistakes" element={<MistakesPage />} />
+            {/* 틀린 표현 보관함은 복습 탭의 통합 보관함으로 합쳤다 (예전 주소는 그쪽으로) */}
+            <Route path="mistakes" element={<Navigate to="/review?filter=wrong" replace />} />
             <Route path="bookmarks" element={<BookmarksPage />} />
             <Route path="practice" element={<PracticePage />} />
             <Route path="settings" element={<SettingsPage />} />

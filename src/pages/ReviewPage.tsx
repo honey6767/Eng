@@ -1,10 +1,12 @@
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { syncMistakeLines } from '@/services/bookmarks';
-import { bookmarkStore, contentStore } from '@/repositories';
+import { bookmarkStore, contentStore, mistakeStore, reviewItemStore } from '@/repositories';
 import { dueBookmarks } from '@/services/bookmarks/bookmarkReview';
 import { MODE_INFO, modeOfDay } from '@/services/bookmarks/outputModes';
-import { LinkButton } from '@/components/ui/Button';
+import { Button, LinkButton } from '@/components/ui/Button';
+import { ReviewItemList } from '@/components/review/ReviewItemList';
+import { dueReviewItems } from '@/services/reviewItems';
 import { useLiveData } from '@/hooks/useLiveData';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence, type DialogueReviewItem } from '@/services/dialogueReview';
 import { RECOMMENDED_INTERVAL_DAYS } from '@/services/scheduler';
@@ -15,24 +17,34 @@ import { Loading } from '@/components/ui/Loading';
 import { Icon } from '@/components/ui/Icon';
 
 /**
- * 누적 복습 — 통합 대화문 전체를 단위로, 암기를 마친 날부터 1·3·7·14·30일 뒤 복습한다.
- * 이 화면은 저장된 일정을 보여 주기만 한다 (평가·기록은 대화문 암기 화면에서).
+ * 복습 탭 (복습 · 북마크 문장 · 틀린 표현 보관함을 하나로)
+ * - 대화문: 암기를 마친 날부터 1·3·7·14·30일 뒤 (평가·기록은 대화문 암기 화면에서)
+ * - 내 문장: 통합 보관함(북마크 + 틀린 표현) — 아래 목록 · 오늘의 아웃풋 복습 · 실전 영작
  */
 export function ReviewPage() {
   const sched = useLiveData(async () => dialogueReviewSchedule(await contentStore.readReviewInput()), []);
   const marks = useLiveData(() => bookmarkStore.list(), []);
-  // 보관함의 '✗ 이 줄 틀렸어요'도 북마크 복습에 (AI 호출 없음)
+  const items = useLiveData(() => reviewItemStore.list(), []);
+  const openMistakes = useLiveData(async () => (await mistakeStore.list()).filter((m) => !m.resolvedAt).length, []);
+  // 보관함의 '✗ 이 줄 틀렸어요'도 북마크 복습에 + 통합 보관함 맞추기 (AI 호출 없음)
   useEffect(() => {
     void syncMistakeLines().catch(() => undefined);
   }, []);
-  if (!sched || !marks) return <Loading />;
+  if (!sched || !marks || !items || openMistakes === undefined) return <Loading />;
+  const dueItems = dueReviewItems(items);
   const dueMarks = dueBookmarks(marks);
   const todayMode = modeOfDay();
   const { due, upcoming } = sched;
 
   return (
     <div className="space-y-6" data-testid="review-page">
-      <PageHeader title="복습" description="외운 대화문을 잊지 않도록, 암기를 마친 날부터 정해진 간격으로 다시 외워요." />
+      <PageHeader title="복습" description="외운 대화문과 내가 모은 문장(📌 북마크 · 🔥 틀린 표현)을 망각곡선에 맞춰 다시 꺼내 봐요." />
+
+      <div className="grid grid-cols-3 gap-2" data-testid="review-summary">
+        <SummaryTile label="오늘 대화문" value={due.length} />
+        <SummaryTile label="오늘 문장" value={dueItems.length} />
+        <SummaryTile label="보관함 전체" value={items.length} />
+      </div>
 
       <section>
         <SectionTitle action={<span className="text-sm text-muted">{due.length}개</span>}>오늘 복습할 대화문</SectionTitle>
@@ -58,7 +70,7 @@ export function ReviewPage() {
         )}
       </section>
 
-      <section data-testid="review-bookmarks">
+      <section data-testid="review-bookmarks" className="space-y-3">
         <SectionTitle action={<span className="text-sm text-muted">북마크 {dueMarks.length}개</span>}>
           오늘의 아웃풋 복습 · {MODE_INFO[todayMode].icon} {MODE_INFO[todayMode].label}
         </SectionTitle>
@@ -75,6 +87,27 @@ export function ReviewPage() {
             {dueMarks.length || todayMode === 'mixed' ? '오늘 복습하기' : '북마크 문장 보기'}
           </LinkButton>
         </Card>
+        <Card className="flex flex-wrap items-center gap-3 p-4">
+          <div className="min-w-0 flex-1">
+            <p className="font-bold">틀린 표현으로 실전 영작 5문제</p>
+            <p className="text-sm text-muted">많이 틀리고 아직 못 맞힌 표현부터 새 문장으로 나와요.</p>
+          </div>
+          {openMistakes > 0 ? (
+            <LinkButton to="/practice?from=box" size="sm" variant="secondary" data-testid="box-practice">
+              영작 시작
+            </LinkButton>
+          ) : (
+            <Button size="sm" disabled>
+              영작 시작
+            </Button>
+          )}
+        </Card>
+      </section>
+
+      <section data-testid="review-items">
+        <SectionTitle action={<span className="text-sm text-muted">{items.length}개</span>}>내 문장 보관함</SectionTitle>
+        <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요.</p>
+        <ReviewItemList items={items} />
       </section>
 
       {upcoming.length > 0 && (
@@ -88,9 +121,9 @@ export function ReviewPage() {
         </section>
       )}
 
-      <section>
-        <SectionTitle>복습 간격 규칙</SectionTitle>
-        <Card className="p-4 text-sm text-muted">
+      <details className="group">
+        <summary className="cursor-pointer text-sm font-bold text-muted">복습 간격 규칙 보기</summary>
+        <Card className="mt-2 p-4 text-sm text-muted">
           <div className="flex flex-wrap items-center gap-1.5">
             {RECOMMENDED_INTERVAL_DAYS.map((d, i) => (
               <span key={d} className="flex items-center gap-1.5">
@@ -114,8 +147,17 @@ export function ReviewPage() {
             </li>
           </ul>
         </Card>
-      </section>
+      </details>
     </div>
+  );
+}
+
+function SummaryTile({ label, value }: { label: string; value: number }) {
+  return (
+    <Card className="px-3 py-3 text-center">
+      <p className="text-2xl font-extrabold tabular-nums">{value}</p>
+      <p className="text-xs font-semibold text-muted">{label}</p>
+    </Card>
   );
 }
 

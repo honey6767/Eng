@@ -349,7 +349,7 @@ export function MemorizePage() {
           <span className="font-bold text-danger">✗ 틀린 표현 {marks.size}개</span>
           <span className="min-w-0 flex-1 truncate text-muted">{[...marks.values()].map((m) => m.label).join(' · ')}</span>
           <span className="text-xs text-muted">보관함에 담았어요</span>
-          <LinkButton to="/mistakes" size="sm" variant="ghost" data-testid="open-mistakes">
+          <LinkButton to="/review?filter=wrong" size="sm" variant="ghost" data-testid="open-mistakes">
             보관함
           </LinkButton>
         </Card>
