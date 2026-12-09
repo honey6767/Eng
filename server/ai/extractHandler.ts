@@ -1,6 +1,6 @@
 import type { AiExtractRequest, AiExtractResponse, AiFailureCode, AiTaskRequest, AiUsageResponse } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
-import { bodyHashSource, isVideoTask, validateTaskRequest } from './tasks.ts';
+import { bodyHashSource, isTextLaneName, isTextLaneTask, isVideoTask, validateTaskRequest } from './tasks.ts';
 import type { GeminiClient, GeminiFailureDetail } from './gemini.ts';
 import { CREATE_LEASE_MS, nextPacificMidnight, pacificDate, type LedgerRow, type LedgerStore } from './ledger.ts';
 
@@ -26,21 +26,28 @@ export interface AiCaps {
   dailyAutoRequests?: number;
   /** 생성 요청 사이 최소 간격 (ms) — RPM 한도 보호. 없거나 0이면 간격 검사 안 함 */
   minGapMs?: number;
+  /** 가벼운 텍스트 모델(복습 게임 등)의 하루 요청 상한 — 영상 분석 상한과 따로. 그 모델의 무료 RPD보다 낮게 */
+  dailyTextRequests?: number;
+  /** 가벼운 텍스트 모델 요청 사이 최소 간격 (ms) */
+  textMinGapMs?: number;
+  /** 화면 표시용: 가벼운 텍스트 모델 이름 (첫 번째) */
+  textModel?: string;
 }
 
 /**
  * 기본값 — Google 무료 RPD 20회보다 낮게(16회) 두고, 그중 자동 준비는 6회까지 (나머지는 사용자가 누르는 작업 몫)
  * 생성 요청은 15초 간격(1분 4회, RPM 5회보다 낮게)
  */
-export const DEFAULT_AI_CAPS: AiCaps = { dailyVideoSec: 6 * 3600, dailyRequests: 16, maxVideoSec: 30 * 60, dailyAutoRequests: 6, minGapMs: 15_000 };
+export const DEFAULT_AI_CAPS: AiCaps = { dailyVideoSec: 6 * 3600, dailyRequests: 16, maxVideoSec: 30 * 60, dailyAutoRequests: 6, minGapMs: 15_000, dailyTextRequests: 16, textMinGapMs: 13_000 };
 
-export function parseCaps(env: { AI_DAILY_VIDEO_SEC_CAP?: string; AI_DAILY_REQUEST_CAP?: string; AI_MAX_VIDEO_SEC?: string; AI_DAILY_AUTO_CAP?: string; AI_MIN_GAP_SEC?: string }): AiCaps {
+export function parseCaps(env: { AI_DAILY_VIDEO_SEC_CAP?: string; AI_DAILY_REQUEST_CAP?: string; AI_MAX_VIDEO_SEC?: string; AI_DAILY_AUTO_CAP?: string; AI_MIN_GAP_SEC?: string; AI_TEXT_DAILY_REQUEST_CAP?: string; AI_TEXT_MIN_GAP_SEC?: string; GEMINI_TEXT_MODEL?: string }): AiCaps {
   const pos = (v: string | undefined, d: number, max: number) => {
     const n = Number(v);
     return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), max) : d;
   };
   const dailyRequests = pos(env.AI_DAILY_REQUEST_CAP, DEFAULT_AI_CAPS.dailyRequests, 10_000);
   const gap = Number(env.AI_MIN_GAP_SEC);
+  const textGap = Number(env.AI_TEXT_MIN_GAP_SEC);
   return {
     // 무료 등급 하루 YouTube 8시간을 넘지 못하게 막는다
     dailyVideoSec: pos(env.AI_DAILY_VIDEO_SEC_CAP, DEFAULT_AI_CAPS.dailyVideoSec, 8 * 3600),
@@ -48,6 +55,10 @@ export function parseCaps(env: { AI_DAILY_VIDEO_SEC_CAP?: string; AI_DAILY_REQUE
     maxVideoSec: pos(env.AI_MAX_VIDEO_SEC, DEFAULT_AI_CAPS.maxVideoSec, 3 * 3600),
     dailyAutoRequests: Math.min(pos(env.AI_DAILY_AUTO_CAP, DEFAULT_AI_CAPS.dailyAutoRequests!, 10_000), dailyRequests),
     minGapMs: env.AI_MIN_GAP_SEC !== undefined && Number.isFinite(gap) && gap >= 0 ? Math.min(gap, 600) * 1000 : DEFAULT_AI_CAPS.minGapMs,
+    // 가벼운 모델 무료 RPD 20회 → 기본 16회 (환경 값으로 낮추거나 올릴 수 있지만 최대 1,000)
+    dailyTextRequests: pos(env.AI_TEXT_DAILY_REQUEST_CAP, DEFAULT_AI_CAPS.dailyTextRequests!, 1000),
+    textMinGapMs: env.AI_TEXT_MIN_GAP_SEC !== undefined && Number.isFinite(textGap) && textGap >= 0 ? Math.min(textGap, 600) * 1000 : DEFAULT_AI_CAPS.textMinGapMs,
+    textModel: (env.GEMINI_TEXT_MODEL ?? '').split(',')[0]?.trim() || 'gemini-4-hydrogen',
   };
 }
 
@@ -57,6 +68,9 @@ export function parseCaps(env: { AI_DAILY_VIDEO_SEC_CAP?: string; AI_DAILY_REQUE
 const GATE_KEY = 'gate:last-create';
 /** 그날 자동 준비 요청 수: requests = 횟수 */
 const autoKey = (date: string) => `auto:${date}`;
+/** 가벼운 텍스트 모델 몫: 그날 요청 수 · 마지막 요청 (영상 분석과 따로) */
+const textKey = (date: string) => `text:${date}`;
+const TEXT_GATE_KEY = 'gate:text-last-create';
 /** 이보다 큰 요청(긴 영상 자막 등)은 앞뒤 60초를 비워 1분 토큰 한도(TPM 250K)를 넘지 않게 한다 */
 export const BIG_REQUEST_TOKENS = 60_000;
 const BIG_GAP_MS = 60_000;
@@ -102,7 +116,13 @@ export function isQuotaSignal(text: string): boolean {
 }
 
 /** Google 한도 초과가 확인되면: 그날 전체·자동 사용량을 상한까지 채워 모든 기기의 추가 요청을 막는다 (초기화 시각까지) */
-function blockForToday(store: LedgerStore, caps: AiCaps, date: string) {
+function blockForToday(store: LedgerStore, caps: AiCaps, date: string, textLane = false) {
+  if (textLane) {
+    // 가벼운 모델 한도만 막는다 (영상 분석은 다른 모델이라 그대로)
+    const t = store.getUsage(textKey(date));
+    store.putUsage({ ...t, requests: Math.max(t.requests, caps.dailyTextRequests ?? 16) });
+    return;
+  }
   const u = store.getUsage(date);
   store.putUsage({ ...u, requests: Math.max(u.requests, caps.dailyRequests) });
   const a = store.getUsage(autoKey(date));
@@ -226,7 +246,8 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
   const workKey = workKeyOf(bodyHash);
   // 영상 주소를 보내는 작업(자막 추출·Day 번호 문장 찾기)만 영상 분량을 쓴다. 문장·Chunk·대화문은 텍스트만 보내므로 요청 수만 센다
   const videoTask = isVideoTask(req);
-  const ledgerVideoId = req.task === 'dialogue' || req.task === 'phrases' || req.task === 'bmexamples' || req.task === 'sentcheck' || req.task === 'ask' ? req.task : req.videoId;
+  const textLane = isTextLaneTask(req);
+  const ledgerVideoId = req.task === 'dialogue' || req.task === 'phrases' || req.task === 'bmexamples' || req.task === 'sentcheck' || req.task === 'ask' || req.task === 'game' || req.task === 'gamecheck' ? req.task : req.videoId;
   const videoSec = videoTask ? req.durationSec : 0;
   const { store, caps } = deps;
 
@@ -256,6 +277,24 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
     store.put(row);
     return respond(row);
   }
+  if (textLane) {
+    // 가벼운 텍스트 모델 몫 — 영상 분석 상한·자동 준비 몫과 따로 센다
+    const tu = store.getUsage(textKey(date));
+    const tcap = caps.dailyTextRequests ?? 16;
+    if (tu.requests + 1 > tcap) {
+      const row = { ...base, state: 'failed' as const, leaseUntil: null, failureCode: 'daily_cap', failureMessage: `오늘 복습 게임 AI 상한(${tcap}회)에 도달했어요. 태평양 시간 자정(한국 시간 오후 4~5시) 이후 다시 쓸 수 있어요. 그동안은 AI 없이 스스로 채점해요.` };
+      store.put(row);
+      return respond(row);
+    }
+    const tg = store.getUsage(TEXT_GATE_KEY);
+    const est = estimateRequestTokens(req, 0);
+    const wait = gateWaitMs(tg.requests ? { at: tg.requests, tokens: tg.videoSec } : null, est, t, caps.textMinGapMs ?? 0);
+    if (wait > 0) return { status: 202, body: { ok: true, state: 'pending', requestId: key, interactionId: null, retryAfterSec: Math.ceil(wait / 1000) } };
+    store.put({ ...base, counted: true });
+    store.putUsage({ ...tu, requests: tu.requests + 1 });
+    store.putUsage({ pacificDate: TEXT_GATE_KEY, videoSec: est, requests: t });
+    return finishCreate(await deps.gemini.create(req), base, deps, false, true);
+  }
   const usage = store.getUsage(date);
   if (usage.requests + 1 > caps.dailyRequests || usage.videoSec + videoSec > caps.dailyVideoSec) {
     const row = { ...base, state: 'failed' as const, leaseUntil: null, failureCode: 'daily_cap', failureMessage: `오늘 Gemini 요청 상한(${caps.dailyRequests}회)에 도달했어요. 태평양 시간 자정(한국 시간 오후 4~5시) 이후 이어서 해요.` };
@@ -280,11 +319,22 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
   store.putUsage({ pacificDate: GATE_KEY, videoSec: est, requests: t });
 
   // ── Gemini 생성 요청 — 정확히 1회 ──
-  const created = await deps.gemini.create(req);
+  return finishCreate(await deps.gemini.create(req), base, deps, auto, false);
+}
 
-  // ── 한 덩어리: 결과 기록 ──
+/** 생성 요청 결과 기록 (한 덩어리) — textLane이면 가벼운 모델 몫으로 되돌리기·막기 */
+function finishCreate(created: Awaited<ReturnType<GeminiClient['create']>>, base: LedgerRow, deps: ExtractDeps, auto: boolean, textLane: boolean): ExtractResult {
+  const { store, caps } = deps;
+  const now = deps.now ?? Date.now;
+  const workKey = base.key;
   const t2 = now();
   const cur = store.get(workKey) ?? { ...base, counted: true };
+  if (created.kind === 'completed') {
+    const row: LedgerRow = { ...cur, state: 'succeeded', leaseUntil: null, resultText: created.text, model: created.model, usageJson: created.usage ? JSON.stringify(created.usage) : null, updatedAt: t2 };
+    store.put(row);
+    store.putResult({ workKey, resultText: created.text, model: created.model, usageJson: row.usageJson, createdAt: t2 });
+    return respond(row);
+  }
   if (created.kind === 'created') {
     const row: LedgerRow = { ...cur, state: 'running', interactionId: created.interactionId, leaseUntil: null, updatedAt: t2 };
     store.put(row);
@@ -292,15 +342,20 @@ async function handleInner(input: { idempotencyKey: string | null; body: unknown
   }
   if (created.kind === 'rejected') {
     // Gemini가 처리하지 않은 것이 확실함 → 사용량 되돌림
-    const u = store.getUsage(cur.pacificDate);
-    store.putUsage({ pacificDate: cur.pacificDate, videoSec: Math.max(0, u.videoSec - cur.durationSec), requests: Math.max(0, u.requests - 1) });
+    if (textLane) {
+      const tu = store.getUsage(textKey(cur.pacificDate));
+      store.putUsage({ ...tu, requests: Math.max(0, tu.requests - 1) });
+    } else {
+      const u = store.getUsage(cur.pacificDate);
+      store.putUsage({ pacificDate: cur.pacificDate, videoSec: Math.max(0, u.videoSec - cur.durationSec), requests: Math.max(0, u.requests - 1) });
+    }
     if (auto) {
       const a = store.getUsage(autoKey(cur.pacificDate));
       store.putUsage({ ...a, requests: Math.max(0, a.requests - 1) });
     }
     const code: AiFailureCode = created.reason === 'quota' ? 'gemini_quota' : created.reason === 'not_configured' ? 'gemini_not_configured' : 'gemini_rejected';
     // Google 한도 초과 → 모든 기기에서 초기화 시각까지 더 보내지 않는다
-    if (code === 'gemini_quota') blockForToday(store, caps, cur.pacificDate);
+    if (code === 'gemini_quota') blockForToday(store, caps, cur.pacificDate, textLane);
     const upstream = created.httpStatus ? ` (Gemini HTTP ${created.httpStatus})` : '';
     const row: LedgerRow = { ...cur, state: 'failed', counted: false, consumed: false, leaseUntil: null, failureCode: code, failureMessage: `${created.message}${upstream}`, updatedAt: t2 };
     store.put(row);
@@ -349,11 +404,11 @@ async function poll(row: LedgerRow, deps: ExtractDeps): Promise<ExtractResult> {
     if (quota) {
       // 작업이 한도 초과로 끝남: 처리되지 않은 작업이므로 '보류'(consumed=false) — 초기화 뒤 1번 이어서 보낼 수 있게.
       // 그리고 모든 기기에서 오늘은 더 보내지 않는다
-      blockForToday(deps.store, deps.caps, pacificDate(t));
+      blockForToday(deps.store, deps.caps, pacificDate(t), isTextLaneName(row.videoId));
       next = { ...cur, state: 'failed', consumed: false, failureCode: 'gemini_quota', failureMessage: `${failureMessage} — Gemini 하루 한도를 넘었어요. 태평양 시간 자정(한국 시간 오후 4~5시) 이후 이어서 해요.`.slice(0, 1000), usageJson: r.detail?.usage ? JSON.stringify(r.detail.usage) : cur.usageJson, updatedAt: t };
     } else next = { ...cur, state: 'failed', consumed: true, failureCode: 'gemini_failed', failureMessage, usageJson: r.detail?.usage ? JSON.stringify(r.detail.usage) : cur.usageJson, updatedAt: t };
     // 실시간 로그(wrangler tail)에서만 보이는 한 줄 — 키·지시문·결과 내용은 넣지 않는다
-    console.warn(JSON.stringify({ event: next.failureCode, task: ['dialogue', 'phrases', 'bmexamples', 'sentcheck', 'ask'].includes(row.videoId) ? row.videoId : 'video', status: r.detail?.status ?? r.status, errors: r.detail?.errors?.map((e) => e.code) ?? [], elapsedSec: Math.round((t - cur.updatedAt) / 1000) }));
+    console.warn(JSON.stringify({ event: next.failureCode, task: ['dialogue', 'phrases', 'bmexamples', 'sentcheck', 'ask', 'game', 'gamecheck'].includes(row.videoId) ? row.videoId : 'video', status: r.detail?.status ?? r.status, errors: r.detail?.errors?.map((e) => e.code) ?? [], elapsedSec: Math.round((t - cur.updatedAt) / 1000) }));
   }
   deps.store.put(next);
   return respond(next);
@@ -397,5 +452,6 @@ export function readUsage(store: LedgerStore, caps: AiCaps, now = Date.now()): A
     phrases: { used: store.countCounted('phrases', date) },
     coach: { used: store.countCounted('bmexamples', date) + store.countCounted('sentcheck', date) },
     ask: { used: store.countCounted('ask', date) },
+    text: { used: store.getUsage(textKey(date)).requests, cap: caps.dailyTextRequests ?? 16, model: caps.textModel ?? 'gemini-4-hydrogen' },
   };
 }

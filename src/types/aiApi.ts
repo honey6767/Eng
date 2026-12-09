@@ -181,6 +181,39 @@ export interface AiAskRequest {
   promptVersion: string;
 }
 
+/**
+ * 오늘의 복습 게임 — 세션을 시작할 때 1회: 오늘 복습할 문장 묶음 → 라운드 2(한국어 상황)·3(갈아끼우기 미션)·4(돌발 첫마디)를 한 번에.
+ * 가벼운 텍스트 모델(서버의 '복습 게임' 몫, 영상 분석과 따로 하루 상한)로 보낸다.
+ */
+export const AI_GAME_PROMPT_VERSION = 'gm1';
+export const GAME_LIMITS = { minItems: 1, maxItems: 6, refChars: 120, sentenceChars: 300, meaningChars: 300, chunkChars: 120, minBoss: 1, maxBoss: 3 } as const;
+
+export interface AiGameItem {
+  ref: string;
+  en: string;
+  ko: string;
+  /** 핵심 표현 (모르면 빈 문자열 — AI가 문장에서 고름) */
+  chunk: string;
+}
+
+export interface AiGameRequest {
+  task: 'game';
+  items: AiGameItem[];
+  /** 라운드 3에서 집중 공략할 문장 (틀린 횟수가 가장 많은 것) */
+  focusRef: string;
+  /** 라운드 4 보스전에서 꼭 쓰게 할 문장 2~3개 */
+  bossRefs: string[];
+  promptVersion: string;
+}
+
+/** 게임 답 채점 — 라운드 3(미션 3개를 한 번에) 또는 라운드 4(보스전 답) */
+export const AI_GAMECHECK_PROMPT_VERSION = 'gc1';
+export const GAMECHECK_LIMITS = { chunkChars: 120, koChars: 300, answerChars: 400, openerChars: 400, maxAnswers: 3, maxChunks: 3 } as const;
+
+export type AiGameCheckRequest =
+  | { task: 'gamecheck'; mode: 'slot'; chunk: string; answers: { ko: string; answer: string }[]; promptVersion: string }
+  | { task: 'gamecheck'; mode: 'boss'; opener: string; openerKo: string; chunks: string[]; answer: string; promptVersion: string };
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -200,9 +233,11 @@ export interface AiUsageResponse {
   coach?: { used: number };
   /** 문장 질문 (예전 서버는 없음) */
   ask?: { used: number };
+  /** 복습 게임 등 가벼운 텍스트 모델 몫 (영상 분석 상한과 따로, 예전 서버는 없음) */
+  text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

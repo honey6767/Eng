@@ -17,6 +17,10 @@ import {
   type AiAskRequest,
   type AiBmExamplesRequest,
   type AiSentCheckRequest,
+  GAME_LIMITS,
+  GAMECHECK_LIMITS,
+  type AiGameRequest,
+  type AiGameCheckRequest,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -30,11 +34,18 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - bmexamples: 북마크 문장 → 그 문장이 잘 쓰이는 상황 예문 2개씩 (여러 문장을 한 번에)
  * - sentcheck: 배운 표현으로 쓴 내 문장 → 자연스러운지 짧은 피드백
  * - ask: 대화문 한 줄에 대한 사용자 질문 → 한국어 답 + 내가 생각한 문장 판정 + 다른 표현
+ * - game: 오늘의 복습 게임 세션 재료 (한국어 상황 · 갈아끼우기 미션 3개 · 돌발 첫마디) — 가벼운 텍스트 모델
+ * - gamecheck: 게임 답 채점 (미션 3개 한 번에 / 보스전 답) — 가벼운 텍스트 모델
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck';
+/** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
+export const TEXT_LANE_TASKS = ['game', 'gamecheck'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+/** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
+export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
 export const isVideoTask = (r: AiTaskRequest): r is AiExtractRequest | AiDaySentencesRequest => taskOf(r) === 'extract' || taskOf(r) === 'daysentences';
 export const taskOf = (r: AiTaskRequest): TaskKind => r.task ?? 'extract';
@@ -107,6 +118,40 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     const L = SENTCHECK_LIMITS;
     if (!str(r.expression, L.expressionChars) || !str(r.meaningKo, L.meaningChars, 0) || !str(r.sentence, L.sentenceChars, 2)) return null;
     return { task: 'sentcheck', expression: r.expression, meaningKo: r.meaningKo, sentence: r.sentence, promptVersion: r.promptVersion } satisfies AiSentCheckRequest;
+  }
+  if (r.task === 'game') {
+    const L = GAME_LIMITS;
+    if (!Array.isArray(r.items) || r.items.length < L.minItems || r.items.length > L.maxItems) return null;
+    const items = [];
+    for (const it of r.items as Record<string, unknown>[]) {
+      if (!it || typeof it.ref !== 'string' || it.ref.length < 1 || it.ref.length > L.refChars) return null;
+      if (!str(it.en, L.sentenceChars, 2) || !str(it.ko, L.meaningChars, 0) || !str(it.chunk, L.chunkChars, 0)) return null;
+      items.push({ ref: it.ref, en: it.en, ko: it.ko, chunk: it.chunk });
+    }
+    const refs = new Set(items.map((x) => x.ref));
+    if (refs.size !== items.length) return null;
+    if (typeof r.focusRef !== 'string' || !refs.has(r.focusRef)) return null;
+    if (!Array.isArray(r.bossRefs) || r.bossRefs.length < L.minBoss || r.bossRefs.length > L.maxBoss || !r.bossRefs.every((x) => typeof x === 'string' && refs.has(x))) return null;
+    if (new Set(r.bossRefs).size !== r.bossRefs.length) return null;
+    return { task: 'game', items, focusRef: r.focusRef, bossRefs: r.bossRefs as string[], promptVersion: r.promptVersion } satisfies AiGameRequest;
+  }
+  if (r.task === 'gamecheck') {
+    const L = GAMECHECK_LIMITS;
+    if (r.mode === 'slot') {
+      if (!str(r.chunk, L.chunkChars) || !Array.isArray(r.answers) || r.answers.length < 1 || r.answers.length > L.maxAnswers) return null;
+      const answers = [];
+      for (const a of r.answers as Record<string, unknown>[]) {
+        if (!a || !str(a.ko, L.koChars) || !str(a.answer, L.answerChars, 0)) return null;
+        answers.push({ ko: a.ko, answer: a.answer });
+      }
+      return { task: 'gamecheck', mode: 'slot', chunk: r.chunk, answers, promptVersion: r.promptVersion } satisfies AiGameCheckRequest;
+    }
+    if (r.mode === 'boss') {
+      if (!str(r.opener, L.openerChars) || !str(r.openerKo, L.openerChars, 0) || !str(r.answer, L.answerChars, 2)) return null;
+      if (!Array.isArray(r.chunks) || r.chunks.length < 1 || r.chunks.length > L.maxChunks || !r.chunks.every((c) => str(c, L.chunkChars))) return null;
+      return { task: 'gamecheck', mode: 'boss', opener: r.opener, openerKo: r.openerKo, chunks: r.chunks as string[], answer: r.answer, promptVersion: r.promptVersion } satisfies AiGameCheckRequest;
+    }
+    return null;
   }
   if (r.task === 'ask') {
     const L = ASK_LIMITS;
@@ -480,10 +525,108 @@ export function buildAskPrompt(r: AiAskRequest): string {
 - 질문이 영어와 관계없으면 answerKo에 정중히 짧게 답하고 alternatives는 빈 배열로.`;
 }
 
-export function buildTextCreateBody(model: string, prompt: string, schema: unknown) {
+// ─────────────────────────────────────────────
+// 오늘의 복습 게임 (가벼운 텍스트 모델)
+// ─────────────────────────────────────────────
+
+export const GAME_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: { type: 'array', items: { type: 'object', properties: { ref: { type: 'string' }, chunk: { type: 'string' }, situation_kr: { type: 'string' } }, required: ['ref', 'chunk', 'situation_kr'] } },
+    slot_missions: {
+      type: 'object',
+      properties: {
+        ref: { type: 'string' },
+        chunk: { type: 'string' },
+        missions: { type: 'array', items: { type: 'object', properties: { ko: { type: 'string' }, answer_en: { type: 'string' } }, required: ['ko', 'answer_en'] } },
+      },
+      required: ['ref', 'chunk', 'missions'],
+    },
+    ai_opener: {
+      type: 'object',
+      properties: { en: { type: 'string' }, ko: { type: 'string' }, target_chunks: { type: 'array', items: { type: 'string' } } },
+      required: ['en', 'ko', 'target_chunks'],
+    },
+  },
+  required: ['items', 'slot_missions', 'ai_opener'],
+} as const;
+
+export function buildGamePrompt(r: AiGameRequest): string {
+  const list = r.items.map((x) => `- ref: ${x.ref}\n  영어: ${x.en}\n  뜻: ${x.ko || '(없음)'}\n  핵심 표현: ${x.chunk || '(없음 — 문장에서 가장 쓸모 있는 덩어리 표현 하나를 고르세요)'}`).join('\n');
+  const boss = r.items.filter((x) => r.bossRefs.includes(x.ref));
+  return `당신은 한국인 학습자의 영어 회화 복습 게임을 만드는 튜터입니다. 아래는 오늘 복습할 문장들입니다. 세 가지 재료를 JSON으로만 만들어 주세요.
+
+[오늘 복습할 문장]
+${list}
+
+1. items: 문장마다 하나씩 (보낸 ref 그대로, 순서도 그대로)
+   - chunk: 핵심 표현. 보낸 핵심 표현이 있으면 그대로 복사하고, 없으면 그 문장 속 덩어리 표현 하나를 문장에 나온 그대로 고릅니다.
+   - situation_kr: 이 영어 문장이 입에서 바로 튀어나와야 하는 구체적인 한국어 상황·속마음 한 문장. 누구에게, 어떤 기분으로 말하는지 뉘앙스까지 담습니다.
+     예: "친구한테 오늘 밤 새로 생긴 식당 가볼래? 하고 가볍게 찔러볼 때"
+     영어 단어·철자·첫 글자 힌트는 절대 넣지 않고, 문장 뜻을 그대로 번역해 주지도 않습니다(상황만).
+2. slot_missions: ref ${r.focusRef} 문장의 핵심 표현을 집중 연습하는 미션 3개
+   - ref: ${r.focusRef} / chunk: 그 문장의 핵심 표현(1번과 같은 값)
+   - missions: 핵심 표현은 그대로 두고 단어(대상·장소·시간·행동)만 바꿔 말하게 하는 한국어 미션 3개. 셋은 서로 다른 일상 상황.
+     ko: 학습자가 영어로 말할 한국어 문장 (예: "오늘 저녁에 볼링 치러 갈래?") / answer_en: 핵심 표현을 그대로 넣은 짧고 자연스러운 모범 답 (15단어 이하)
+3. ai_opener: 원어민 친구가 먼저 건네는 자연스러운 첫마디 (영어 1~2문장, 30단어 이하)
+   - 학습자가 아래 표현 ${boss.length}개를 써서 대답할 수밖에 없는 상황이어야 합니다: ${boss.map((x) => x.chunk || x.en).join(' / ')}
+   - 첫마디 안에 그 표현들을 미리 쓰지 않습니다(정답을 보여 주지 않음).
+   - ko: 첫마디의 자연스러운 한국어 뜻 / target_chunks: 학습자가 써야 할 표현 (1번 items의 chunk 값 그대로)`;
+}
+
+export const GAMECHECK_SLOT_SCHEMA = {
+  type: 'object',
+  properties: { results: { type: 'array', items: { type: 'object', properties: { ok: { type: 'boolean' }, corrected: { type: 'string' }, noteKo: { type: 'string' } }, required: ['ok', 'corrected', 'noteKo'] } } },
+  required: ['results'],
+} as const;
+
+export const GAMECHECK_BOSS_SCHEMA = {
+  type: 'object',
+  properties: {
+    pass: { type: 'boolean' },
+    used_chunks: { type: 'array', items: { type: 'string' } },
+    natural: { type: 'string' },
+    corrected: { type: 'string' },
+    feedbackKo: { type: 'string' },
+    reply_en: { type: 'string' },
+  },
+  required: ['pass', 'used_chunks', 'natural', 'corrected', 'feedbackKo', 'reply_en'],
+} as const;
+
+export function buildGameCheckPrompt(r: AiGameCheckRequest): string {
+  if (r.mode === 'slot') {
+    const list = r.answers.map((a, i) => `${i + 1}. 미션: ${a.ko}\n   학습자 답: ${a.answer.trim() || '(비워 둠)'}`).join('\n');
+    return `당신은 한국인 학습자를 돕는 친절한 영어 회화 튜터입니다. 학습자가 핵심 표현을 고정하고 단어만 바꿔 영작했습니다. 짧게 채점해 주세요.
+
+[고정할 핵심 표현] ${r.chunk}
+${list}
+
+규칙: results는 미션 순서대로 ${r.answers.length}개
+- ok: 핵심 표현(또는 자연스러운 활용형)을 쓰고 미션의 뜻을 자연스럽게 전했으면 true. 사소한 문장부호·대소문자는 무시. 비워 둔 답은 false
+- corrected: 학습자 답을 최소한으로 고친 문장. 비워 뒀으면 모범 답. 고칠 곳이 없으면 그대로
+- noteKo: 한국어 한 문장 (무엇을 왜 고쳤는지, 또는 잘한 점). 어려운 문법 용어는 피합니다.`;
+  }
+  return `당신은 한국인 학습자와 영어로 수다를 떠는 원어민 친구이자 튜터입니다. 친구가 먼저 말을 걸었고, 학습자가 오늘 복습한 표현을 써서 대답했습니다.
+
+[친구의 첫마디] ${r.opener}
+[뜻] ${r.openerKo || '(없음)'}
+[꼭 쓸 표현] ${r.chunks.join(' / ')}
+[학습자 대답] ${r.answer}
+
+규칙:
+- used_chunks: 꼭 쓸 표현 중 학습자가 실제로(또는 자연스러운 활용형으로) 쓴 것 (위 목록의 글자 그대로)
+- natural: great = 원어민이 듣기에 아주 자연스러움 / ok = 뜻은 통하지만 조금 어색 / awkward = 어색하거나 틀림
+- pass: 꼭 쓸 표현을 하나 이상 알맞게 쓰고 natural이 great 또는 ok이며 첫마디에 맞는 대답이면 true
+- corrected: 학습자 뜻을 살려 최소한으로 고친 대답 (고칠 곳이 없으면 그대로)
+- feedbackKo: 한국어 1~2문장. 잘한 점과 고칠 점
+- reply_en: 친구로서 학습자 대답에 자연스럽게 이어 주는 짧은 한마디 (영어 1문장)`;
+}
+
+/** sync=true: 가벼운 텍스트 모델 — 백그라운드 없이 바로 결과를 받는다 (게임 대기 시간 줄이기) */
+export function buildTextCreateBody(model: string, prompt: string, schema: unknown, sync = false) {
   return {
     model,
-    background: true,
+    background: !sync,
     store: true,
     input: [{ type: 'text', text: prompt }],
     response_format: { type: 'text', mime_type: 'application/json', schema },

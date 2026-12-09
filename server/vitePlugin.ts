@@ -9,7 +9,7 @@ import { AUTH_CHECK_PATH, memoryFailureLimiter, verifyAccess } from './accessAut
 import { AI_EXTRACT_PATH, AI_USAGE_PATH } from '../src/types/aiApi.ts';
 import { handleAiExtract, parseCaps, readUsage } from './ai/extractHandler.ts';
 import { memoryLedgerStore } from './ai/ledger.ts';
-import { createGeminiClient } from './ai/gemini.ts';
+import { createGeminiClient, parseTextModels } from './ai/gemini.ts';
 import { createMockGemini } from './ai/mockGemini.ts';
 import { handleSync, memorySyncStore } from './sync/handler.ts';
 import { SYNC_BASE_PATH } from '../src/types/syncApi.ts';
@@ -62,9 +62,9 @@ export function youtubeProxyPlugin(): Plugin {
     const aiGemini =
       env.AI_GEMINI_MOCK === '1'
         ? createMockGemini()
-        : createGeminiClient({ apiKey: env.GEMINI_API_KEY?.trim() || null, model: env.GEMINI_MODEL, fetch });
+        : createGeminiClient({ apiKey: env.GEMINI_API_KEY?.trim() || null, model: env.GEMINI_MODEL, textModels: parseTextModels(env.GEMINI_TEXT_MODEL), fetch });
     // 가짜 Gemini(테스트)에서는 요청 간격 대기를 기본으로 끈다 (AI_MIN_GAP_SEC로 켤 수 있음). 상한은 운영과 같음
-    const aiCaps = parseCaps(env.AI_GEMINI_MOCK === '1' && env.AI_MIN_GAP_SEC === undefined ? { ...env, AI_MIN_GAP_SEC: '0' } : env);
+    const aiCaps = parseCaps(env.AI_GEMINI_MOCK === '1' ? { ...env, AI_MIN_GAP_SEC: env.AI_MIN_GAP_SEC ?? '0', AI_TEXT_MIN_GAP_SEC: env.AI_TEXT_MIN_GAP_SEC ?? '0' } : env);
     // 학습 기록 동기화 — 로컬에서는 메모리에 둔다 (서버를 끄면 사라짐). 배포에서는 Durable Object(SQLite)
     const syncStore = memorySyncStore();
     const readBody = (req: Parameters<Connect.NextHandleFunction>[0], max = 256 * 1024) =>

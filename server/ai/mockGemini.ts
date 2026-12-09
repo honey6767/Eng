@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -188,6 +188,34 @@ export function mockAsk(r: AiAskRequest) {
   };
 }
 
+/** 복습 게임 재료 — 상황은 뜻으로, 미션은 핵심 표현 + 바꾼 말, 첫마디는 고정 문장. 핵심 표현이 없으면 첫 세 단어 */
+export function mockGame(r: AiGameRequest) {
+  const chunkOf = (x: AiGameRequest['items'][number]) => x.chunk || x.en.split(/\s+/).slice(0, 3).join(' ');
+  const focus = r.items.find((x) => x.ref === r.focusRef)!;
+  const fc = chunkOf(focus).replace(/\s*~\s*$/, '');
+  const tails = [['볼링 치러 가기', 'bowling tonight'], ['점심 먹고 산책하기', 'a walk after lunch'], ['이번 주말에 피자 먹기', 'pizza this weekend']];
+  return {
+    items: r.items.map((x) => ({ ref: x.ref, chunk: chunkOf(x), situation_kr: `[상황] ${x.ko || x.en.length + '글자 문장'}을 말하고 싶을 때` })),
+    slot_missions: { ref: focus.ref, chunk: chunkOf(focus), missions: tails.map(([ko, en]) => ({ ko: `${ko} — 핵심 표현으로 말해 보세요`, answer_en: `${fc} ${en}?` })) },
+    ai_opener: { en: "Hey! It's been a crazy week. What are you up to these days?", ko: '야! 정신없는 한 주였어. 요즘 뭐 하고 지내?', target_chunks: r.items.filter((x) => r.bossRefs.includes(x.ref)).map(chunkOf) },
+  };
+}
+
+const firstWord = (c: string) => c.toLowerCase().replace(/[~.?!,]/g, ' ').split(/\s+/).find((w) => w.length >= 2) ?? '';
+
+/** 게임 채점 — 핵심 표현의 첫 단어가 답에 있으면 맞음 */
+export function mockGameCheck(r: AiGameCheckRequest) {
+  if (r.mode === 'slot') {
+    const w = firstWord(r.chunk);
+    return { results: r.answers.map((a) => {
+      const ok = a.answer.trim().length >= 3 && a.answer.toLowerCase().includes(w);
+      return { ok, corrected: a.answer.trim() || `${r.chunk} (모범 답)`, noteKo: ok ? '핵심 표현을 잘 살렸어요.' : `핵심 표현 '${r.chunk}'을 넣어 보세요.` };
+    }) };
+  }
+  const used = r.chunks.filter((c) => r.answer.toLowerCase().includes(firstWord(c)));
+  return { pass: used.length >= 1, used_chunks: used, natural: used.length ? 'great' : 'awkward', corrected: r.answer.replace(/^i /, 'I '), feedbackKo: used.length ? '표현을 자연스럽게 썼어요!' : '오늘 배운 표현을 넣어 대답해 보세요.', reply_en: used.length ? 'Haha, that sounds awesome!' : 'Oh really? Tell me more.' };
+}
+
 export function mockUsefulPhrases(lines: string[], exclude: string[]) {
   const text = lines.join('\n').toLowerCase();
   const out = MOCK_USEFUL.filter((p) => p.forms.some((f) => text.includes(f.toLowerCase())) && !exclude.some((x) => p.base.toLowerCase().includes(x.toLowerCase())))
@@ -251,6 +279,13 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         const text = JSON.stringify(input.task === 'bmexamples' ? mockBmExamples(input) : input.task === 'ask' ? mockAsk(input) : mockSentCheck(input));
         jobs.set(id, { videoId: input.task, durationSec: 0, polls: 0, text });
         return { kind: 'created', interactionId: id, status: 'in_progress' };
+      }
+      if (input.task === 'game' || input.task === 'gamecheck') {
+        // 가벼운 모델은 바로 받기 — '[한도]'가 든 문장이면 429 (가벼운 모델 몫만 막히는지 확인용)
+        createCalls.push(input.task === 'game' ? 'game' : `gamecheck:${input.mode}`);
+        if (input.task === 'game' && input.items.some((x) => x.en.includes('[한도]'))) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        const text = JSON.stringify(input.task === 'game' ? mockGame(input) : mockGameCheck(input));
+        return { kind: 'completed', text, model: 'gemini-4-hydrogen', usage: { inputTokens: 600, outputTokens: 400, videoTokens: null } };
       }
       if (input.task === 'phrases') {
         // '[실패]'가 든 줄이 있으면 처리 후 실패 (실패 기록 확인용)

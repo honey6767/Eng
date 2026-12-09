@@ -10,10 +10,18 @@
  */
 
 import type { AiTaskRequest } from '../../src/types/aiApi.ts';
-import { buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
+import { buildGamePrompt, GAME_SCHEMA, buildGameCheckPrompt, GAMECHECK_SLOT_SCHEMA, GAMECHECK_BOSS_SCHEMA, isTextLaneTask, buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
+/**
+ * 복습 게임 등 짧은 글 작업용 가벼운 모델 (영상 분석 모델과 무료 한도가 따로).
+ * 앞 모델이 없다고(404 · 모델 이름 오류) 거절될 때만 다음 모델로 — 한도 초과(429)일 때는 바꾸지 않는다.
+ * GEMINI_TEXT_MODEL 환경 값(쉼표로 여러 개)으로 바꿀 수 있다.
+ */
+export const DEFAULT_TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
+/** 가벼운 모델 바로 받기(동기) 시간 제한 */
+export const GEMINI_SYNC_TIMEOUT_MS = 50_000;
 /** 생성·조회 요청 하나의 시간 제한 (백그라운드라 생성은 보통 몇 초) */
 export const GEMINI_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -25,6 +33,8 @@ export interface GeminiUsage {
 
 export type GeminiCreateResult =
   | { kind: 'created'; interactionId: string; status: string }
+  /** 바로 받기(가벼운 텍스트 모델)로 결과까지 받음 */
+  | { kind: 'completed'; text: string; model: string | null; usage: GeminiUsage | null }
   /** Gemini가 처리하지 않은 것이 확실한 거절 (4xx) */
   | { kind: 'rejected'; httpStatus: number; reason: 'quota' | 'not_configured' | 'invalid'; message: string }
   /** 결과를 알 수 없음 (네트워크·시간 초과·5xx) — 사용한 것으로 본다 */
@@ -133,6 +143,8 @@ export function createBodyFor(model: string, input: AiTaskRequest) {
   if (input.task === 'bmexamples') return buildTextCreateBody(model, buildBmExamplesPrompt(input), BMEXAMPLES_SCHEMA);
   if (input.task === 'sentcheck') return buildTextCreateBody(model, buildSentCheckPrompt(input), SENTCHECK_SCHEMA);
   if (input.task === 'ask') return buildTextCreateBody(model, buildAskPrompt(input), ASK_SCHEMA);
+  if (input.task === 'game') return buildTextCreateBody(model, buildGamePrompt(input), GAME_SCHEMA, true);
+  if (input.task === 'gamecheck') return buildTextCreateBody(model, buildGameCheckPrompt(input), input.mode === 'slot' ? GAMECHECK_SLOT_SCHEMA : GAMECHECK_BOSS_SCHEMA, true);
   if (input.task === 'daysentences') return buildCreateBody(model, input.videoId, input.durationSec, buildDaySentencesPrompt(input), DAYSENTENCES_SCHEMA);
   return buildCreateBody(model, input.videoId, input.durationSec);
 }
@@ -185,27 +197,51 @@ function errorReason(json: Json | null): string {
   return '';
 }
 
-export function createGeminiClient(opts: { apiKey: string | null; model?: string; fetch: typeof fetch; timeoutMs?: number }): GeminiClient {
+/** 'a, b' → ['a','b'] (비면 기본 목록) */
+export function parseTextModels(v: string | undefined): string[] {
+  const list = (v ?? '').split(',').map((x) => x.trim()).filter((x) => /^[A-Za-z0-9._-]{1,80}$/.test(x));
+  return list.length ? [...new Set(list)] : [...DEFAULT_TEXT_MODELS];
+}
+
+/** 모델이 없거나 이 API에서 못 쓰는 모델이라는 거절인지 (그때만 다음 모델로) */
+export function isModelUnavailable(status: number, json: Record<string, unknown> | null): boolean {
+  if (status === 404) return true;
+  if (status !== 400) return false;
+  const msg = String(((json?.error as Record<string, unknown> | undefined)?.message as string | undefined) ?? '');
+  return /model/i.test(msg) && /(not found|not supported|unsupported|invalid|unknown|does not exist)/i.test(msg) && !/API_KEY/.test(msg);
+}
+
+export function createGeminiClient(opts: { apiKey: string | null; model?: string; textModels?: string[]; fetch: typeof fetch; timeoutMs?: number }): GeminiClient {
   const model = opts.model?.trim() || DEFAULT_GEMINI_MODEL;
+  const textModels = opts.textModels?.length ? opts.textModels : DEFAULT_TEXT_MODELS;
   const timeoutMs = opts.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
   const headers = () => ({ 'x-goog-api-key': opts.apiKey ?? '', 'Content-Type': 'application/json', Accept: 'application/json' });
 
   return {
     async create(input) {
       if (!opts.apiKey) return { kind: 'rejected', httpStatus: 0, reason: 'not_configured', message: '서버에 Gemini 키가 설정되지 않았어요.' };
-      let res: Response;
-      try {
-        // 정확히 한 번만 보낸다 (재시도 없음)
-        res = await opts.fetch(`${GEMINI_BASE}/interactions`, {
-          method: 'POST',
-          headers: headers(),
-          body: JSON.stringify(createBodyFor(model, input)),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch {
-        return { kind: 'unknown', httpStatus: null, message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' };
+      const text = isTextLaneTask(input);
+      const models = text ? textModels : [model];
+      let res!: Response;
+      let json: Json | null = null;
+      for (let i = 0; i < models.length; i++) {
+        try {
+          // 정확히 한 번만 보낸다 (재시도 없음). 다음 모델은 앞 모델이 '없는 모델'로 거절됐을 때만 (처리되지 않은 것이 확실)
+          res = await opts.fetch(`${GEMINI_BASE}/interactions`, {
+            method: 'POST',
+            headers: headers(),
+            body: JSON.stringify(createBodyFor(models[i], input)),
+            signal: AbortSignal.timeout(text ? Math.max(timeoutMs, GEMINI_SYNC_TIMEOUT_MS) : timeoutMs),
+          });
+        } catch {
+          return { kind: 'unknown', httpStatus: null, message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' };
+        }
+        json = (await res.json().catch(() => null)) as Json | null;
+        if (!(text && i < models.length - 1 && isModelUnavailable(res.status, json))) break;
       }
-      const json = (await res.json().catch(() => null)) as Json | null;
+      if (res.ok && json && text && String(json.status ?? '') === 'completed') {
+        return { kind: 'completed', text: extractOutputText(json), model: typeof json.model === 'string' ? json.model : null, usage: extractUsage(json) };
+      }
       if (res.ok && json && typeof json.id === 'string') return { kind: 'created', interactionId: json.id, status: String(json.status ?? '') };
       if (res.status === 429) {
         const detail = errorMessage(json);

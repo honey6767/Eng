@@ -1,6 +1,6 @@
 /**
  * 북마크 문장 E2E — 대화문·암기 화면에서 드래그 저장 → 상황 예문(가짜 Gemini) → 복습 화면
- * → 오늘의 복습 방식 3가지(섞어 풀기 · 역할극 · 내 문장 만들기) → 빈칸 70% → 전체 영작 → 지우기 확인
+ * → 복습 탭(오늘의 복습 게임 카드 · 통합 보관함) → 틀린 줄 · 질문 → 지우기 확인
  * 사용법: npm run build && node scripts/e2e-bookmarks.mjs (가짜 YouTube·가짜 Gemini, 외부 호출 없음)
  */
 import { createRequire } from 'node:module';
@@ -243,164 +243,15 @@ try {
   const sentItems = aiBodies.find((b) => b.task === 'bmexamples')?.items ?? [];
   check('대화문에서 배운 ★ Chunk를 힌트로 함께 보냄 (could use)', sentItems.some((x) => x.text === 'could really use a cup of coffee' && x.hints?.includes('could use')), JSON.stringify(sentItems.map((x) => x.hints ?? [])));
 
-  // ── 2. 복습 화면 ──
+  // ── 2. 복습 화면: 예전 '오늘의 아웃풋 복습'(역할극·내 문장·섞어 풀기)은 '오늘의 복습 게임'으로 바뀜 ──
   await page.goto(`${BASE}/review`);
-  const rv = page.getByTestId('review-bookmarks');
-  await rv.waitFor();
-  check('복습 화면에 "오늘의 아웃풋 복습 · (오늘 방식)" · 북마크 3개', /오늘의 아웃풋 복습 · (🎭 역할극|✍️ 내 문장 만들기|🔀 섞어 풀기)/.test(await rv.innerText()) && /오늘 복습할 북마크 3개/.test(await rv.innerText()), (await rv.innerText()).slice(0, 80));
-
-  // ── 3. 북마크 문장 화면 ──
+  const gameCard = page.getByTestId('review-game');
+  await gameCard.waitFor();
+  await page.waitForTimeout(600);
+  check('복습 탭 위에 [오늘의 복습 게임 시작] · 예전 아웃풋 복습 방식 카드는 없음', (await page.getByTestId('review-game-start').innerText()).includes('오늘의 복습 게임 시작') && (await page.getByTestId('review-bookmarks').count()) === 0 && !(await page.locator('main').innerText()).includes('오늘의 아웃풋 복습'), (await gameCard.innerText()).replace(/\n/g, ' / ').slice(0, 120));
   await page.goto(`${BASE}/bookmarks`);
-  await page.getByTestId('bookmark-due-count').waitFor();
-  check('북마크 문장 화면: 오늘 복습 3개 · 목록 3개 · 문장마다 상황 예문', (await page.getByTestId('bookmark-due-count').innerText()).startsWith('오늘 복습할 북마크 3개 · 빈칸 70% 3개') && (await page.getByTestId('bookmark-row').count()) === 3 && (await page.getByTestId('bookmark-row-examples').count()) === 3);
-  check('오늘의 복습 방식 1개 + 다른 방식 2개 버튼', /역할극|내 문장 만들기|섞어 풀기/.test(await page.getByTestId('output-mode').innerText()) && (await page.locator('[data-testid^="output-mode-"]').count()) === 2);
-  await page.screenshot({ path: `${SHOTS}/bm-02-list.png`, fullPage: true });
-
-  // ── 3a. 섞어 풀기 (공부한 대화문·틀린 표현이 아직 없으니 북마크 영작 3문제) ──
-  check('섞어 풀기 고르기', await chooseMode(page, 'mixed'));
-  await page.getByTestId('bookmark-start').click();
-  const q = page.getByTestId('bookmark-question');
-  await q.waitFor();
-  const answers = {};
-  for (const x of Object.values(await readMarks(page))) answers[x.contextKo] = x;
-  const rated = [];
-  for (let i = 0; i < 3; i++) {
-    const prompt = await page.getByTestId('bookmark-prompt').innerText();
-    const item = answers[prompt];
-    const blanks = await page.getByTestId('bookmark-blank').count();
-    const words = item.text.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)*/g).length;
-    const expectBlank = words === 1 ? 1 : Math.min(words - 1, Math.max(1, Math.round(words * 0.7)));
-    check(`문제 ${i + 1}: 한국어 뜻 + 고른 부분 단어 ${words}개 중 ${expectBlank}개(70%) 빈칸 · 나머지 줄은 문맥`, blanks === expectBlank, `빈칸 ${blanks} · ${await page.getByTestId('bookmark-cloze').innerText()}`);
-    if (i === 0) await page.screenshot({ path: `${SHOTS}/bm-03-question.png` });
-    if (i === 0) {
-      await page.getByTestId('bookmark-input').fill(item.text.toUpperCase());
-      await page.getByTestId('bookmark-check').click();
-      const auto = await page.getByTestId('bookmark-auto').innerText();
-      check('정답 확인: 대소문자 무시 100% · "확실히 외웠어요"를 추천', /100% 맞음/.test(auto) && (await page.getByTestId('bookmark-rate-easy').getAttribute('class')).includes('bg-brand'), auto);
-      check('정답 확인 뒤 문장 속 Chunk + 상황 예문 3개', (await page.getByTestId('bookmark-example').count()) === 3 && (await page.getByTestId('bookmark-chunk').count()) >= 1);
-      await page.screenshot({ path: `${SHOTS}/bm-04-checked.png`, fullPage: true });
-      await page.getByTestId('bookmark-rate-easy').click();
-      rated.push([item.id, 'easy']);
-    } else if (i === 1) {
-      await page.getByTestId('bookmark-input').fill('we out coffee');
-      await page.getByTestId('bookmark-check').click();
-      const ans = await page.getByTestId('bookmark-answer').innerHTML();
-      check('놓친 단어는 빨간색으로 표시', /text-danger/.test(ans));
-      await page.getByTestId('bookmark-rate-wrong').click();
-      rated.push([item.id, 'wrong']);
-    } else {
-      await page.getByTestId('bookmark-check').click();
-      check('말로 해 봤어요 → 정답만 보여 줌', (await page.getByTestId('bookmark-answer').innerText()) === item.text);
-      await page.getByTestId('bookmark-rate-hard').click();
-      rated.push([item.id, 'hard']);
-    }
-    await page.waitForTimeout(300);
-  }
-  await page.getByTestId('bookmark-summary').waitFor();
-  check('마치면 결과 요약', /1 \/ 3 잘했어요/.test(await page.getByTestId('bookmark-summary').innerText()));
-  marks = await readMarks(page);
-  const [easyId] = rated.find((r) => r[1] === 'easy');
-  const [wrongId] = rated.find((r) => r[1] === 'wrong');
-  const [hardId] = rated.find((r) => r[1] === 'hard');
-  const hrs = (iso) => (Date.parse(iso) - Date.now()) / 3600000;
-  check('확실히 → 2단계(전체 영작) · 1일 뒤', marks[easyId].level === 2 && Math.abs(hrs(marks[easyId].review.nextReviewAt) - 24) < 1);
-  check('틀림 → 1단계 그대로 · 10분 뒤 다시', marks[wrongId].level === 1 && hrs(marks[wrongId].review.nextReviewAt) * 60 < 11);
-  check('겨우 → 1단계 그대로 · 1일 뒤', marks[hardId].level === 1 && Math.abs(hrs(marks[hardId].review.nextReviewAt) - 24) < 1);
-  await page.getByTestId('bookmark-done').click();
-  check('목록: 오늘 남은 복습 0개 (틀린 문장은 10분 뒤)', (await page.getByTestId('bookmark-due-count').innerText()).startsWith('오늘 복습할 북마크 0개'));
-
-  // ── 3b. 역할극: 상대 대사 → 내 대사(빈칸) → 상대의 대답 ──
-  const byLine = (l) => Object.values(marks).find((x) => x.lineIds[0] === l);
-  await makeDue(page, Object.keys(marks));
-  await page.reload();
-  check('역할극 고르기', await chooseMode(page, 'roleplay'));
-  await page.getByTestId('bookmark-start').click();
-  await q.waitFor();
-  for (let i = 0; i < 3; i++) {
-    const item = answers[await page.getByTestId('bookmark-prompt').innerText()];
-    const line = item.lineIds[0];
-    const partner = (await page.getByTestId('roleplay-partner').innerText().catch(() => '')) ?? '';
-    const kindOk = (await q.getAttribute('data-kind')) === 'roleplay';
-    if (line === 'l1') check('역할극: 첫 줄이면 내가 먼저 시작', kindOk && partner === '' && (await page.getByTestId('roleplay-scene').innerText()).includes('내가 먼저'));
-    if (line === 'l2') check('역할극: 상대 대사(A) 다음 내 차례(B)', kindOk && partner.includes('I could really use a cup of coffee right now.') && partner.includes('상대 (A)'), partner.replace(/\n/g, ' / '));
-    if (item.id === easyId) check('역할극에서도 2단계 문장은 내 대사 전체가 빈칸', (await q.getAttribute('data-level')) === '2' && (await page.getByTestId('bookmark-blank').count()) === item.text.match(/[A-Za-z0-9]+(?:'[A-Za-z]+)*/g).length);
-    if (i === 0) await page.screenshot({ path: `${SHOTS}/bm-05-roleplay.png` });
-    await page.getByTestId('bookmark-check').click();
-    const reply = (await page.getByTestId('roleplay-reply').innerText().catch(() => '')) ?? '';
-    if (line === 'l1') check('정답 확인 뒤 상대의 대답이 이어짐', reply.includes('We ran out of coffee this morning.'), reply.replace(/\n/g, ' / '));
-    if (line === 'l2') check('l2 다음 상대 대답은 l3', reply.includes("Then let's go grab some."));
-    await page.getByTestId('bookmark-rate-hard').click();
-    await page.waitForTimeout(300);
-  }
-  await page.getByTestId('bookmark-summary').waitFor();
-  check('역할극 3문제 마침', /0 \/ 3 잘했어요/.test(await page.getByTestId('bookmark-summary').innerText()));
-  await page.getByTestId('bookmark-done').click();
-
-  // ── 3c. 내 문장 만들기: 표현 + 상황 예문을 보고 내 문장 → (원하면) Gemini가 봐 줌 ──
-  marks = await readMarks(page);
-  await makeDue(page, [byLine('l1').id]);
-  await page.reload();
-  check('내 문장 만들기 고르기', await chooseMode(page, 'mysentence'));
-  await page.getByTestId('bookmark-start').click();
-  await page.getByTestId('mysentence-question').waitFor();
-  const target = await page.getByTestId('mysentence-target').innerText();
-  check('표현과 Chunk·상황 예문을 먼저 보여 줌', target === byLine('l1').text && (await page.getByTestId('bookmark-example').count()) === 3 && (await page.getByTestId('bookmark-chunk').count()) >= 1);
-  await page.getByTestId('mysentence-input').fill(`i ${target} after work`);
-  await page.getByTestId('mysentence-check').click();
-  check('다 썼어요 → 표현을 넣었는지 표시', /표현을 넣었어요/.test(await page.getByTestId('mysentence-usage').innerText()));
-  await page.getByTestId('mysentence-ai').click();
-  await page.getByTestId('mysentence-feedback').waitFor({ timeout: 40000 });
-  const fb = await page.getByTestId('mysentence-feedback').innerText();
-  check('✨ 자연스러운지 봐 주기 → 고친 문장 + 한국어 설명', fb.includes(`I ${target} after work`) && /대문자/.test(fb), fb.replace(/\n/g, ' / '));
-  await page.screenshot({ path: `${SHOTS}/bm-06-mysentence.png`, fullPage: true });
-  const lvBefore = byLine('l1').level;
-  await page.getByTestId('mysentence-rate-easy').click();
-  await page.getByTestId('bookmark-summary').waitFor();
-  marks = await readMarks(page);
-  check('내 문장 평가: 단계는 그대로, 복습 간격만 (다음 복습 미래로)', byLine('l1').level === lvBefore && Date.parse(byLine('l1').review.nextReviewAt) > Date.now() + 3600000);
-  await page.getByTestId('bookmark-done').click();
-
-  // ── 3d. 섞어 풀기: 공부한 대화문이 생기면 핵심 표현 영작이 섞임 ──
-  await page.evaluate((NOW) => new Promise((resolve) => {
-    const req = indexedDB.open('my-english-study');
-    req.onsuccess = () => {
-      const db = req.result;
-      const tx = db.transaction('dialogueProgress', 'readwrite');
-      tx.objectStore('dialogueProgress').put({ id: 'dlg1', dialogueId: 'dlg1', currentStep: 2, highestCompletedStep: 1, stepResults: [], memorized: false, memorizedAt: null, blankMastery: {}, updatedAt: NOW });
-      tx.oncomplete = () => (db.close(), resolve(true));
-    };
-  }), NOW);
-  await page.reload();
-  await chooseMode(page, 'mixed');
-  await page.getByTestId('bookmark-start').click();
-  let practiceN = 0;
-  let total = 0;
-  for (let i = 0; i < 12; i++) {
-    await page.waitForTimeout(250);
-    if (await page.getByTestId('bookmark-summary').count()) break;
-    total++;
-    if (await page.getByTestId('practice-question').count()) {
-      practiceN++;
-      await page.getByTestId('practice-check').click();
-      await page.getByTestId('practice-right').click();
-    } else {
-      await page.getByTestId('bookmark-check').click();
-      await page.getByTestId('bookmark-rate-hard').click();
-    }
-  }
-  check('섞어 풀기: 북마크 + 핵심 표현 영작을 섞어 5~10문제', total >= 5 && total <= 10 && practiceN >= 1, `${total}문제 · 핵심 표현 ${practiceN}`);
-  await page.getByTestId('bookmark-done').click();
-
-  // ── 4. 지우기는 확인 후 ──
-  const before = Object.values(await readMarks(page)).filter((x) => !x.removedAt).length;
-  await page.getByTestId('bookmark-remove').first().click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).click();
-  check('지우기 → 취소하면 그대로', Object.values(await readMarks(page)).filter((x) => !x.removedAt).length === before);
-  await page.getByTestId('bookmark-remove').first().click();
-  await page.getByRole('alertdialog').getByRole('button', { name: '지우기', exact: true }).click();
-  await page.waitForTimeout(300);
-  check('지우기 → 확인하면 목록에서 빠짐 (기록은 지움 표시만)', Object.values(await readMarks(page)).filter((x) => !x.removedAt).length === before - 1 && Object.keys(await readMarks(page)).length === 3 && (await page.getByTestId('bookmark-row').count()) === before - 1);
-  check('지운 북마크의 상황 예문은 다시 요청하지 않음', ((await page.getByTestId('examples-maker').count()) === 0));
+  await page.waitForTimeout(400);
+  check('예전 북마크 문장 주소 → 복습 탭의 ‘기억하고 싶은 표현’', page.url().endsWith('/review?filter=bookmark'), page.url());
 
   // ── 5. 암기 화면 '✗ 이 줄 틀렸어요' → 같은 북마크 복습으로 ──
   await page.goto(`${BASE}/dialogues/dlg1/memorize`);
@@ -426,23 +277,6 @@ try {
     note = (await readMeta(page, 'bookmarkExamples'))[lm.id] ?? null;
   }
   check('틀린 줄도 잠시 뒤 Chunk 설명·예문을 만듦 (힌트: could use)', !!note && note.chunks.length >= 1 && aiBodies.filter((b) => b.task === 'bmexamples').some((b) => b.items.some((x) => x.text === full && x.hints?.includes('could use'))));
-  await page.goto(`${BASE}/bookmarks`);
-  const row = page.getByTestId('bookmark-row').filter({ hasText: full });
-  check('북마크 목록에 "✗ 틀린 줄" 표시', /✗ 틀린 줄/.test(await row.innerText()));
-  await chooseMode(page, 'roleplay');
-  await page.getByTestId('bookmark-start').click();
-  let sawBadge = false;
-  for (let i = 0; i < 6 && !(await page.getByTestId('bookmark-summary').count()); i++) {
-    if ((await page.getByTestId('bookmark-prompt').innerText()) === '지금 커피 한 잔이 정말 필요해.' && (await page.getByTestId('bookmark-question').innerText()).includes('✗ 틀렸던 줄')) {
-      sawBadge = true;
-      await page.screenshot({ path: `${SHOTS}/bm-07-mistake-line.png`, fullPage: true });
-    }
-    await page.getByTestId('bookmark-check').click();
-    await page.getByTestId('bookmark-rate-hard').click();
-    await page.waitForTimeout(300);
-  }
-  check('복습 문제에 "✗ 틀렸던 줄" 표시 · 북마크와 같은 복습에서 나옴', sawBadge);
-
   // ── 6. 암기 화면 오른쪽 '💬 AI에게 물어보기' → ☆ 북마크 → 복습에 '💭 헷갈렸던 표현'으로 작게 ──
   await page.goto(`${BASE}/dialogues/dlg1/memorize`);
   const panel = page.getByTestId('ask-panel');
@@ -480,30 +314,10 @@ try {
   if (!hadL2) {
     for (let t = 0; t < 30 && !(await readMeta(page, 'bookmarkExamples'))[l2bm.id]; t++) await page.waitForTimeout(1000);
   }
-  await makeDue(page, [l2bm.id]);
-  await page.goto(`${BASE}/bookmarks`);
-  const row2 = page.getByTestId('bookmark-row').filter({ has: page.getByTestId('bookmark-row-confused') });
-  await row2.first().waitFor({ timeout: 5000 }).catch(() => {});
-  check('북마크 목록에 "💭 헷갈렸던 표현 1개"', (await row2.count()) === 1 && (await row2.innerText()).includes('💭 헷갈렸던 표현 1개'), `${await row2.count()}줄 · ${(await row2.allInnerTexts()).join(' | ').replace(/\n/g, ' / ').slice(0, 200)}`);
-  await chooseMode(page, 'roleplay');
-  await page.getByTestId('bookmark-start').click();
-  let sawHint = false;
-  let sawNote = false;
-  for (let i = 0; i < 6 && !(await page.getByTestId('bookmark-summary').count()); i++) {
-    const mineQ = (await page.getByTestId('bookmark-prompt').innerText()) === '우리 커피 다 떨어졌어.';
-    if (mineQ) sawHint = (await page.getByTestId('confused-hint').count()) === 1 && !(await page.getByTestId('bookmark-question').innerText()).includes("We're out of coffee");
-    await page.getByTestId('bookmark-check').click();
-    if (mineQ) {
-      const n = await page.getByTestId('confused-notes').innerText().catch(() => '');
-      sawNote = n.includes("We're out of coffee") && n.includes('원어민이 많이 써요');
-      await page.getByTestId('confused-notes').scrollIntoViewIfNeeded().catch(() => {});
-      await page.screenshot({ path: `${SHOTS}/bm-09-confused.png` });
-    }
-    await page.getByTestId('bookmark-rate-hard').click();
-    await page.waitForTimeout(300);
-  }
-  check('복습: 정답 확인 전에는 "헷갈렸던 표현이 있어요"만 · 답을 미리 보여 주지 않음', sawHint);
-  check('복습: 정답 확인 뒤 헷갈렸던 내 문장과 판정을 작게 보여 줌', sawNote);
+  await page.goto(`${BASE}/review`);
+  const l2c = page.getByTestId('ri-card').filter({ hasText: 'We ran out of coffee this morning.' });
+  await l2c.first().waitFor({ timeout: 8000 }).catch(() => {});
+  check('보관함 카드에 "💭 헷갈렸던 표현 1개"', (await l2c.count()) === 1 && (await l2c.getByTestId('ri-details').innerText()).includes('💭 헷갈렸던 표현 1개'), `${await l2c.count()}개 카드`);
 
   // ── 7. 통합 복습 보관함 (앱을 열면 북마크·틀린 표현을 하나로 옮김 · 원본은 그대로) ──
   const srcBefore = JSON.stringify([await readMeta(page, 'reviewBookmarks'), await readMeta(page, 'mistakeBox')]);
@@ -563,8 +377,8 @@ try {
   check('메뉴: 북마크 문장·틀린 표현 보관함은 복습 탭 하나로 (더보기에 없음 · 그 화면에서 복습 탭 켜짐)', !more.includes('북마크 문장') && !more.includes('틀린 표현 보관함') && tabOn.includes('복습'), tabOn);
 
   const counts = Object.fromEntries(Object.entries(aiKeys).map(([k, v]) => [k, v.size]));
-  const want = { bmexamples: hadL2 ? 2 : 3, sentcheck: 1, ask: 1 };
-  check('AI 요청은 Chunk·예문(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회 + 질문 1회뿐', JSON.stringify(counts) === JSON.stringify(want), `${JSON.stringify(counts)} (기대 ${JSON.stringify(want)})`);
+  const want = { bmexamples: hadL2 ? 2 : 3, ask: 1 };
+  check('AI 요청은 Chunk·예문(북마크 묶음 + 틀린 줄) + 질문 1회뿐', JSON.stringify(counts) === JSON.stringify(want), `${JSON.stringify(counts)} (기대 ${JSON.stringify(want)})`);
   check('콘솔·페이지 오류 없음', errors.length === 0, errors.slice(0, 3).join(' / '));
 } catch (e) {
   check('실행 중 오류 없음', false, String(e?.stack ?? e).slice(0, 400));

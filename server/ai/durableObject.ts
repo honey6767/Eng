@@ -1,4 +1,4 @@
-import { createGeminiClient } from './gemini.ts';
+import { createGeminiClient, parseTextModels } from './gemini.ts';
 import { handleAiExtract, parseCaps, sweepLedger, readUsage } from './extractHandler.ts';
 import { RESULT_RETENTION_MS, ROW_RETENTION_MS, type LedgerRow, type LedgerStore, type UsageRow } from './ledger.ts';
 
@@ -33,6 +33,10 @@ export interface AiLedgerEnv {
   AI_MAX_VIDEO_SEC?: string;
   AI_DAILY_AUTO_CAP?: string;
   AI_MIN_GAP_SEC?: string;
+  /** 가벼운 텍스트 모델 (쉼표로 대체 모델까지, 없으면 gemini-4-hydrogen → gemini-3.8-flash) */
+  GEMINI_TEXT_MODEL?: string;
+  AI_TEXT_DAILY_REQUEST_CAP?: string;
+  AI_TEXT_MIN_GAP_SEC?: string;
 }
 
 const COLS = 'key, body_hash, video_id, duration_sec, state, interaction_id, lease_until, pacific_date, counted, failure_code, failure_message, consumed, result_text, model, usage_json, created_at, updated_at';
@@ -107,7 +111,7 @@ export class AiLedger {
       return new Response(JSON.stringify(readUsage(this.store, parseCaps(this.env))), { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
     }
     const body = await request.json().catch(() => null);
-    const gemini = createGeminiClient({ apiKey: this.env.GEMINI_API_KEY?.trim() || null, model: this.env.GEMINI_MODEL, fetch: (i, init) => fetch(i, init) });
+    const gemini = createGeminiClient({ apiKey: this.env.GEMINI_API_KEY?.trim() || null, model: this.env.GEMINI_MODEL, textModels: parseTextModels(this.env.GEMINI_TEXT_MODEL), fetch: (i, init) => fetch(i, init) });
     const result = await handleAiExtract({ idempotencyKey: request.headers.get('Idempotency-Key'), body }, { store: this.store, gemini, caps: parseCaps(this.env) });
     // 정리 알람이 없으면 하나 예약 (setAlarm은 행 쓰기 1건)
     if ((await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + ALARM_EVERY_MS);

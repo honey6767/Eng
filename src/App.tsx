@@ -22,7 +22,7 @@ import { ExtractionPage } from '@/pages/ExtractionPage';
 import { DraftReviewPage } from '@/pages/DraftReviewPage';
 import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
-import { BookmarksPage } from '@/pages/BookmarksPage';
+import { ReviewGamePage } from '@/pages/ReviewGamePage';
 import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
 import { prepController } from '@/services/prep';
@@ -75,7 +75,8 @@ export default function App() {
             <Route path="favorites" element={<FavoritesPage />} />
             {/* 틀린 표현 보관함은 복습 탭의 통합 보관함으로 합쳤다 (예전 주소는 그쪽으로) */}
             <Route path="mistakes" element={<Navigate to="/review?filter=wrong" replace />} />
-            <Route path="bookmarks" element={<BookmarksPage />} />
+            <Route path="bookmarks" element={<Navigate to="/review?filter=bookmark" replace />} />
+            <Route path="review/game" element={<ReviewGamePage />} />
             <Route path="practice" element={<PracticePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="collection" element={<CollectionPage />} />

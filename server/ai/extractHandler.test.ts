@@ -385,7 +385,7 @@ for (const [label, makeStore] of [['메모리 장부', () => memoryLedgerStore()
       expect(store.getUsage(pacificDate(T)).requests).toBe(0);
       expect(store.countCounted('ask', pacificDate(T))).toBe(0);
       expect(await workKeyForBody(askBody)).toBeNull();
-      expect(parseCaps({})).toEqual({ dailyVideoSec: 6 * 3600, dailyRequests: 16, maxVideoSec: 30 * 60, dailyAutoRequests: 6, minGapMs: 15_000 });
+      expect(parseCaps({})).toEqual({ dailyVideoSec: 6 * 3600, dailyRequests: 16, maxVideoSec: 30 * 60, dailyAutoRequests: 6, minGapMs: 15_000, dailyTextRequests: 16, textMinGapMs: 13_000, textModel: 'gemini-4-hydrogen' });
       expect(parseCaps({ AI_DAILY_REQUEST_CAP: '4', AI_DAILY_AUTO_CAP: '9', AI_MIN_GAP_SEC: '0' })).toMatchObject({ dailyRequests: 4, dailyAutoRequests: 4, minGapMs: 0 });
     });
   });

@@ -2,8 +2,8 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { syncMistakeLines } from '@/services/bookmarks';
 import { bookmarkStore, contentStore, mistakeStore, reviewItemStore } from '@/repositories';
-import { dueBookmarks } from '@/services/bookmarks/bookmarkReview';
-import { MODE_INFO, modeOfDay } from '@/services/bookmarks/outputModes';
+import { missingExamples } from '@/services/bookmarks/bookmarkCoach';
+import { ExamplesMaker } from '@/components/review/ExamplesMaker';
 import { Button, LinkButton } from '@/components/ui/Button';
 import { ReviewItemList } from '@/components/review/ReviewItemList';
 import { dueReviewItems } from '@/services/reviewItems';
@@ -19,22 +19,23 @@ import { Icon } from '@/components/ui/Icon';
 /**
  * 복습 탭 (복습 · 북마크 문장 · 틀린 표현 보관함을 하나로)
  * - 대화문: 암기를 마친 날부터 1·3·7·14·30일 뒤 (평가·기록은 대화문 암기 화면에서)
- * - 내 문장: 통합 보관함(북마크 + 틀린 표현) — 아래 목록 · 오늘의 아웃풋 복습 · 실전 영작
+ * - 오늘의 복습 게임(4라운드) · 실전 영작 · 내 문장 보관함(북마크 + 틀린 표현)
  */
 export function ReviewPage() {
   const sched = useLiveData(async () => dialogueReviewSchedule(await contentStore.readReviewInput()), []);
   const marks = useLiveData(() => bookmarkStore.list(), []);
+  const notes = useLiveData(() => bookmarkStore.notes(), []);
   const items = useLiveData(() => reviewItemStore.list(), []);
   const openMistakes = useLiveData(async () => (await mistakeStore.list()).filter((m) => !m.resolvedAt).length, []);
   // 보관함의 '✗ 이 줄 틀렸어요'도 북마크 복습에 + 통합 보관함 맞추기 (AI 호출 없음)
   useEffect(() => {
     void syncMistakeLines().catch(() => undefined);
   }, []);
-  if (!sched || !marks || !items || openMistakes === undefined) return <Loading />;
+  if (!sched || !marks || !notes || !items || openMistakes === undefined) return <Loading />;
   const dueItems = dueReviewItems(items);
-  const dueMarks = dueBookmarks(marks);
-  const todayMode = modeOfDay();
+  const noExamples = missingExamples(marks, notes);
   const { due, upcoming } = sched;
+  const canPlay = items.length > 0 || due.length > 0;
 
   return (
     <div className="space-y-6" data-testid="review-page">
@@ -45,6 +46,30 @@ export function ReviewPage() {
         <SummaryTile label="오늘 문장" value={dueItems.length} />
         <SummaryTile label="보관함 전체" value={items.length} />
       </div>
+
+      <Card className="space-y-3 border-brand/40 bg-brand-soft/40 p-5" data-testid="review-game">
+        <div>
+          <p className="text-lg font-extrabold">🎮 오늘의 복습 게임</p>
+          <p className="text-sm text-muted">
+            대화문 스피드 체크 → 속마음 트리거 퀴즈(5초) → 핵심 Chunk 3연타 → AI 친구와 보스전. 통과하면 숙련도가 오르고 다음 복습일이 자동으로 정해져요.
+          </p>
+          <p className="mt-1 text-sm font-semibold" data-testid="review-game-counts">
+            오늘 대화문 {due.length}개 · 오늘 문장 {dueItems.length}개{dueItems.length < 3 && items.length > dueItems.length ? ' (부족하면 보관함 문장으로 채워요)' : ''}
+          </p>
+        </div>
+        {canPlay ? (
+          <LinkButton to="/review/game" size="lg" className="w-full" data-testid="review-game-start">
+            오늘의 복습 게임 시작
+          </LinkButton>
+        ) : (
+          <>
+            <Button size="lg" className="w-full" disabled data-testid="review-game-start">
+              오늘의 복습 게임 시작
+            </Button>
+            <p className="text-xs text-muted">대화문에서 영어를 드래그해 📌 북마크하거나, 암기할 때 ✗ 틀린 곳을 표시하면 게임을 시작할 수 있어요.</p>
+          </>
+        )}
+      </Card>
 
       <section>
         <SectionTitle action={<span className="text-sm text-muted">{due.length}개</span>}>오늘 복습할 대화문</SectionTitle>
@@ -70,23 +95,7 @@ export function ReviewPage() {
         )}
       </section>
 
-      <section data-testid="review-bookmarks" className="space-y-3">
-        <SectionTitle action={<span className="text-sm text-muted">북마크 {dueMarks.length}개</span>}>
-          오늘의 아웃풋 복습 · {MODE_INFO[todayMode].icon} {MODE_INFO[todayMode].label}
-        </SectionTitle>
-        <Card className="flex flex-wrap items-center gap-3 p-4">
-          <p className="min-w-0 flex-1 text-sm text-muted">
-            {MODE_INFO[todayMode].desc}{' '}
-            {marks.length === 0
-              ? '대화문에서 영어를 드래그해 📌 북마크 문장으로 저장하거나, 암기할 때 ✗ 이 줄 틀렸어요를 누르면 여기서 복습해요.'
-              : dueMarks.length
-                ? `오늘 복습할 북마크 ${dueMarks.length}개${dueMarks.some((x) => x.fromMistake) ? ` (✗ 틀린 줄 ${dueMarks.filter((x) => x.fromMistake).length}개 포함)` : ''}.`
-                : `오늘 복습할 북마크는 없어요 · 저장한 문장 ${marks.length}개`}
-          </p>
-          <LinkButton to="/bookmarks" variant={dueMarks.length || todayMode === 'mixed' ? 'primary' : 'secondary'} size="sm">
-            {dueMarks.length || todayMode === 'mixed' ? '오늘 복습하기' : '북마크 문장 보기'}
-          </LinkButton>
-        </Card>
+      <section className="space-y-3">
         <Card className="flex flex-wrap items-center gap-3 p-4">
           <div className="min-w-0 flex-1">
             <p className="font-bold">틀린 표현으로 실전 영작 5문제</p>
@@ -107,6 +116,7 @@ export function ReviewPage() {
       <section data-testid="review-items">
         <SectionTitle action={<span className="text-sm text-muted">{items.length}개</span>}>내 문장 보관함</SectionTitle>
         <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요.</p>
+        {noExamples.length > 0 && <ExamplesMaker count={noExamples.length} />}
         <ReviewItemList items={items} />
       </section>
 
