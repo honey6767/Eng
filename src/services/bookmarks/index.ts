@@ -3,6 +3,7 @@ import { qaDeps } from '@/services/qa';
 import { normKey } from '@/repositories/mistakeStore';
 import type { BookmarkItem } from '@/repositories/bookmarkStore';
 import { scheduleExamples, type CoachDeps } from './bookmarkCoach';
+import { syncReviewItems } from '@/services/reviewItems';
 
 /** 대화문에서 이미 아는 그 줄의 Chunk(★ 핵심·추가 표현) 중 고른 영어 안에 있는 것 — Gemini에 힌트로 */
 async function hintsFor(item: BookmarkItem): Promise<string[]> {
@@ -30,5 +31,7 @@ export const coachDeps: CoachDeps = { store: qaDeps.store, client: qaDeps.client
 export async function syncMistakeLines(opts: { userAction?: boolean } = {}) {
   const r = await bookmarkStore.syncMistakeLines(await mistakeStore.list());
   if (opts.userAction && r.added.length) scheduleExamples(coachDeps);
+  // 통합 복습 보관함에도 반영
+  await syncReviewItems();
   return r;
 }

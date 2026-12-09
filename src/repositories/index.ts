@@ -6,6 +6,7 @@ import { createContentStore } from './contentStore';
 import { createMistakeStore, readPracticeSources } from './mistakeStore';
 import { createBookmarkStore } from './bookmarkStore';
 import { createQuestionStore } from './questionStore';
+import { createReviewItemStore } from './reviewItemStore';
 import type { Repositories } from './types';
 
 /**
@@ -34,4 +35,7 @@ export const bookmarkStore = createBookmarkStore(db);
 
 /** 문장 질문 (appMeta 'sentenceQuestions' — 스키마 변경 없음) */
 export const questionStore = createQuestionStore(db);
+
+/** 통합 복습 보관함 (appMeta 'reviewItems' — 북마크·틀린 표현을 하나로, 스키마 변경 없음) */
+export const reviewItemStore = createReviewItemStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button, LinkButton } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { EmptyState } from '@/components/ui/EmptyState';
+import { syncReviewItems } from '@/services/reviewItems';
 
 /**
  * 실전 영작 5문제 — 저장된 예문·대화문으로 만든다 (AI 호출 없음)
@@ -150,6 +151,7 @@ export function QuestionCard({ q, no, total, wasWrong, onGraded }: { q: Practice
     try {
       if (g === 'wrong') await mistakeStore.addWrong(q.input, { composition: true });
       else if (q.mistakeId) await mistakeStore.recordRight(q.mistakeId);
+      if (g === 'wrong') void syncReviewItems().catch(() => undefined);
       const now = new Date();
       await repos.studyLogs.add({ id: createId(), timestamp: now.toISOString(), date: toDateKey(now), activity: 'composition', itemType: 'dialogue', itemId: q.input.dialogueId, rating: g === 'right' ? 'easy' : 'wrong', accuracy: g === 'right' ? 1 : 0, isReview: true });
     } finally {

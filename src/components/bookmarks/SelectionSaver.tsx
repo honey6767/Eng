@@ -4,6 +4,7 @@ import type { BookmarkInput } from '@/repositories/bookmarkStore';
 import { expandToWords } from '@/services/bookmarks/bookmarkReview';
 import { useToast } from '@/hooks/useToast';
 import { scheduleExamples } from '@/services/bookmarks/bookmarkCoach';
+import { syncReviewItems } from '@/services/reviewItems';
 import { coachDeps } from '@/services/bookmarks';
 
 /**
@@ -112,6 +113,7 @@ export function SelectionSaver() {
       setCand(null);
       // 상황 예문 2개 — 연달아 저장하면 한 번에 묶어 요청 (실패하면 북마크 화면의 '예문 만들기'로 다시)
       if (r.result === 'added') scheduleExamples(coachDeps);
+      if (r.result === 'added') void syncReviewItems().catch(() => undefined);
     } catch (e) {
       toast(e instanceof Error ? e.message : '저장하지 못했어요.', 'error');
     } finally {

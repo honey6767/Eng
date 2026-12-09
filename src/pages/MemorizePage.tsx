@@ -97,7 +97,8 @@ export function MemorizePage() {
       setMarks(next);
       await mistakeStore.revert(cur.id, cur.previous);
       // 줄 전체 표시를 취소하면 자동으로 들어간 북마크 복습에서도 뺀다 (아직 복습 전일 때)
-      if (target.kind === 'line') void syncMistakeLines().catch(() => undefined);
+      // 줄 전체 → 북마크 복습에서도 빼고, 통합 보관함 맞추기 (모든 종류)
+      void syncMistakeLines().catch(() => undefined);
       return;
     }
     const label = target.kind === 'line' ? '줄 전체' : target.text;
@@ -106,7 +107,7 @@ export function MemorizePage() {
     const r = await mistakeStore.addWrong(toMistakeInput(dialogue, line, target), { step });
     setMarks((m) => (m.has(key) ? new Map(m).set(key, { id: r.id, previous: r.previous, label }) : m));
     // '✗ 이 줄 틀렸어요' → 북마크 문장 복습에도 (Chunk 설명·예문은 잠시 뒤 묶어서 요청)
-    if (target.kind === 'line') void syncMistakeLines({ userAction: true }).catch(() => undefined);
+    void syncMistakeLines(target.kind === 'line' ? { userAction: true } : {}).catch(() => undefined);
   };
   const canMark = step >= 2;
   const askContext = ((): AskContext | null => {

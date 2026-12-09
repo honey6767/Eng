@@ -505,6 +505,23 @@ try {
   check('복습: 정답 확인 전에는 "헷갈렸던 표현이 있어요"만 · 답을 미리 보여 주지 않음', sawHint);
   check('복습: 정답 확인 뒤 헷갈렸던 내 문장과 판정을 작게 보여 줌', sawNote);
 
+  // ── 7. 통합 복습 보관함 (앱을 열면 북마크·틀린 표현을 하나로 옮김 · 원본은 그대로) ──
+  const srcBefore = JSON.stringify([await readMeta(page, 'reviewBookmarks'), await readMeta(page, 'mistakeBox')]);
+  await page.goto(`${BASE}/`);
+  await page.locator('main').first().waitFor();
+  let ri = {};
+  for (let t = 0; t < 20 && !Object.keys(ri).length; t++) {
+    await page.waitForTimeout(300);
+    ri = await readMeta(page, 'reviewItems');
+  }
+  const liveBm = Object.values(await readMarks(page)).filter((x) => !x.removedAt);
+  const liveMk = Object.values(await readMeta(page, 'mistakeBox')).filter((x) => !x.removedAt);
+  const items = Object.values(ri).filter((x) => !x.removedAt);
+  const l1item = items.find((x) => x.sentence === full);
+  check('통합 보관함: 북마크·틀린 표현이 모두 한 형식으로 (문장마다 한 항목)', liveBm.every((b) => items.some((x) => x.sources.bookmarkIds.includes(b.id) && x.isBookmarked)) && liveMk.every((m) => items.some((x) => x.sources.mistakeIds.includes(m.id))), `${items.length}개 · 북마크 ${liveBm.length} · 틀린 표현 ${liveMk.length}`);
+  check('같은 줄의 북마크 + 틀린 줄 → 한 항목 (📌 + 🔥) · 핵심 Chunk · 출처 Day 11', !!l1item && l1item.isBookmarked && l1item.wrongCount >= 1 && l1item.coreChunk === 'could use' && l1item.sourceDay === 11 && [0, 1, 2, 3].includes(l1item.masteryLevel) && !!l1item.nextReviewDate, JSON.stringify(l1item ?? {}).slice(0, 220));
+  check('옮겨도 원래 북마크·틀린 표현 기록은 그대로', JSON.stringify([await readMeta(page, 'reviewBookmarks'), await readMeta(page, 'mistakeBox')]) === srcBefore);
+
   const counts = Object.fromEntries(Object.entries(aiKeys).map(([k, v]) => [k, v.size]));
   const want = { bmexamples: hadL2 ? 2 : 3, sentcheck: 1, ask: 1 };
   check('AI 요청은 Chunk·예문(북마크 묶음 + 틀린 줄) + 내 문장 봐 주기 1회 + 질문 1회뿐', JSON.stringify(counts) === JSON.stringify(want), `${JSON.stringify(counts)} (기대 ${JSON.stringify(want)})`);
