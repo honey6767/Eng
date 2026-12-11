@@ -21,6 +21,8 @@ import {
   GAMECHECK_LIMITS,
   type AiGameRequest,
   type AiGameCheckRequest,
+  CHAT_LIMITS,
+  type AiChatRequest,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -36,14 +38,15 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - ask: 대화문 한 줄에 대한 사용자 질문 → 한국어 답 + 내가 생각한 문장 판정 + 다른 표현
  * - game: 오늘의 복습 게임 세션 재료 (한국어 상황 · 갈아끼우기 미션 3개 · 돌발 첫마디) — 가벼운 텍스트 모델
  * - gamecheck: 게임 답 채점 (미션 3개 한 번에 / 보스전 답) — 가벼운 텍스트 모델
+ * - chat: 오늘의 수다 — 오늘 표현을 써 보는 짧은 영어 채팅의 친구 한마디 + 짧은 피드백 — 가벼운 텍스트 모델
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat';
 /** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
-export const TEXT_LANE_TASKS = ['game', 'gamecheck'] as const;
-export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
 /** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
 export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
@@ -152,6 +155,20 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
       return { task: 'gamecheck', mode: 'boss', opener: r.opener, openerKo: r.openerKo, chunks: r.chunks as string[], answer: r.answer, promptVersion: r.promptVersion } satisfies AiGameCheckRequest;
     }
     return null;
+  }
+  if (r.task === 'chat') {
+    const L = CHAT_LIMITS;
+    if (!Array.isArray(r.chunks) || r.chunks.length < L.minChunks || r.chunks.length > L.maxChunks || !r.chunks.every((c) => str(c, L.chunkChars))) return null;
+    if (!Array.isArray(r.history) || r.history.length > L.maxHistory) return null;
+    const history: AiChatRequest['history'] = [];
+    for (const h of r.history as Record<string, unknown>[]) {
+      if (!h || (h.role !== 'friend' && h.role !== 'me') || !str(h.text, L.textChars)) return null;
+      history.push({ role: h.role, text: h.text });
+    }
+    if (!str(r.message, L.textChars, 2)) return null;
+    if (!Number.isInteger(r.maxTurns) || (r.maxTurns as number) < 1 || (r.maxTurns as number) > L.maxTurns) return null;
+    if (!Number.isInteger(r.turn) || (r.turn as number) < 1 || (r.turn as number) > (r.maxTurns as number)) return null;
+    return { task: 'chat', chunks: r.chunks as string[], history, message: r.message, turn: r.turn as number, maxTurns: r.maxTurns as number, promptVersion: r.promptVersion } satisfies AiChatRequest;
   }
   if (r.task === 'ask') {
     const L = ASK_LIMITS;
@@ -623,6 +640,46 @@ ${list}
 }
 
 /** sync=true: 가벼운 텍스트 모델 — 백그라운드 없이 바로 결과를 받는다 (게임 대기 시간 줄이기) */
+// ─────────────────────────────────────────────
+// chat — 오늘의 수다 (친구 한마디 + 짧은 피드백)
+// ─────────────────────────────────────────────
+
+export const CHAT_SCHEMA = {
+  type: 'object',
+  properties: {
+    reply_en: { type: 'string' },
+    reply_ko: { type: 'string' },
+    used_chunks: { type: 'array', items: { type: 'string' } },
+    natural: { type: 'string', enum: ['great', 'ok', 'awkward'] },
+    corrected: { type: 'string' },
+    tip_ko: { type: 'string' },
+  },
+  required: ['reply_en', 'reply_ko', 'used_chunks', 'natural', 'corrected', 'tip_ko'],
+} as const;
+
+export function buildChatPrompt(r: AiChatRequest): string {
+  const log = r.history.map((h) => `${h.role === 'friend' ? '친구' : '학습자'}: ${h.text}`).join('\n');
+  const last = r.turn >= r.maxTurns;
+  return `당신은 한국인 영어 학습자와 가볍게 수다를 떠는 원어민 친구이자, 짧게 도와주는 튜터입니다.
+학습자는 오늘 배운 표현을 일상 대화에 써 보려고 합니다.
+
+[오늘의 표현] ${r.chunks.join(' / ')}
+[지금까지 대화]
+${log || '(없음)'}
+[학습자가 방금 한 말] ${r.message}
+(학습자의 ${r.turn}번째 말 / 전체 ${r.maxTurns}번)
+
+규칙:
+- reply_en: 친구로서 자연스럽고 따뜻한 짧은 대답 (영어 1~2문장, 30단어 이하, 쉬운 일상 표현).
+  ${last ? '이번이 마지막이므로 질문하지 말고 대화를 기분 좋게 마무리합니다 (예: 좋은 하루 보내라는 인사).' : '대답 끝에 학습자가 아직 쓰지 않은 오늘의 표현을 자연스럽게 쓸 수밖에 없는 질문을 하나 덧붙입니다. 그 표현을 친구가 먼저 쓰지는 않습니다(정답을 보여 주지 않음).'}
+- reply_ko: reply_en의 자연스러운 한국어 뜻
+- used_chunks: 오늘의 표현 중 학습자가 "방금 한 말"에서 실제로(또는 자연스러운 활용형으로) 쓴 것 (위 목록의 글자 그대로). 없으면 빈 배열
+- natural: 학습자가 방금 한 말이 great = 원어민처럼 자연스러움 / ok = 뜻은 통하지만 조금 어색 / awkward = 어색하거나 틀림
+- corrected: 학습자가 방금 한 말을 최소한으로 고친 문장 (고칠 곳이 없으면 빈 문자열)
+- tip_ko: 한국어 한 문장 — 잘한 점 또는 고칠 점 (어려운 문법 용어는 피함)
+- 학습자가 한국어로 말했으면 그 뜻을 영어로 어떻게 말하는지 corrected에 보여 주고 tip_ko에서 영어로 말해 보라고 격려합니다.`;
+}
+
 export function buildTextCreateBody(model: string, prompt: string, schema: unknown, sync = false) {
   return {
     model,

@@ -33,7 +33,8 @@
     "e2e:daynum": "node scripts/e2e-day-numbered.mjs",
     "e2e:dayrebuild": "node scripts/e2e-day-rebuild.mjs",
     "e2e:sync": "node scripts/e2e-sync-practice.mjs",
-    "e2e:bookmarks": "node scripts/e2e-bookmarks.mjs"
+    "e2e:bookmarks": "node scripts/e2e-bookmarks.mjs",
+    "e2e:chat": "node scripts/e2e-chat.mjs"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8",

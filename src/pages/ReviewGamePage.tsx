@@ -748,6 +748,9 @@ function Done({ items, outcomes, dialogues }: { items: ReviewItem[]; outcomes: R
         <LinkButton to="/review" data-testid="game-back">
           복습 탭으로
         </LinkButton>
+        <LinkButton to="/chat" variant="soft" data-testid="game-to-chat">
+          💬 오늘의 수다로 써 먹기
+        </LinkButton>
         <Link to="/review?filter=wrong" className="self-center text-sm font-semibold text-muted underline">
           자주 틀린 표현 보기
         </Link>

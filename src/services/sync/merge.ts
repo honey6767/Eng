@@ -7,7 +7,7 @@ import type { SyncTable } from '@/types/syncApi';
  * - 한쪽만 지웠으면: 남아 있는 쪽을 쓴다.
  * - 대화문 진도: 단계 기록은 합치고, 완료 단계·암기 여부는 더 많이 한 쪽으로.
  * - 복습 상태: 더 최근에 공부한 쪽.
- * - 틀린 표현 보관함(appMeta 'mistakeBox')·북마크 문장('reviewBookmarks')·문장 질문('sentenceQuestions')·통합 복습 보관함('reviewItems'): 항목별로 더 최근에 바뀐 쪽.
+ * - 틀린 표현 보관함(appMeta 'mistakeBox')·북마크 문장('reviewBookmarks')·문장 질문('sentenceQuestions')·통합 복습 보관함('reviewItems')·오늘의 수다('chatSessions'): 항목별로 더 최근에 바뀐 쪽.
  * - 그 밖: updatedAt이 더 늦은 쪽, 같거나 없으면 서버 쪽.
  */
 type Rec = Record<string, unknown>;
@@ -22,7 +22,7 @@ export function mergeRecords(table: SyncTable, local: Rec | null, server: Rec | 
   if (!server) return local;
   if (table === 'dialogueProgress') return mergeProgress(local as unknown as DialogueProgress, server as unknown as DialogueProgress) as unknown as Rec;
   if (table === 'reviewStates') return pickReview(local as unknown as ReviewState, server as unknown as ReviewState) as unknown as Rec;
-  if (table === 'appMeta' && (local.key === 'mistakeBox' || local.key === 'reviewBookmarks' || local.key === 'bookmarkExamples' || local.key === 'sentenceQuestions' || local.key === 'reviewItems')) return { key: local.key, value: mergeItemMap(local.value, server.value) };
+  if (table === 'appMeta' && (local.key === 'mistakeBox' || local.key === 'reviewBookmarks' || local.key === 'bookmarkExamples' || local.key === 'sentenceQuestions' || local.key === 'reviewItems' || local.key === 'chatSessions')) return { key: local.key, value: mergeItemMap(local.value, server.value) };
   if (table === 'appMeta') return server;
   return time(local.updatedAt) > time(server.updatedAt) ? local : server;
 }

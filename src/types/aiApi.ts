@@ -214,6 +214,24 @@ export type AiGameCheckRequest =
   | { task: 'gamecheck'; mode: 'slot'; chunk: string; answers: { ko: string; answer: string }[]; promptVersion: string }
   | { task: 'gamecheck'; mode: 'boss'; opener: string; openerKo: string; chunks: string[]; answer: string; promptVersion: string };
 
+/** 오늘의 수다 — 오늘 표현을 써 보는 짧은 영어 채팅 (친구 한마디마다 요청 1회, 가벼운 텍스트 모델) */
+export const AI_CHAT_PROMPT_VERSION = 'ch1';
+export const CHAT_LIMITS = { minChunks: 1, maxChunks: 6, chunkChars: 120, maxHistory: 8, textChars: 400, maxTurns: 4 } as const;
+
+export interface AiChatRequest {
+  task: 'chat';
+  /** 오늘의 표현 (상단 배지) */
+  chunks: string[];
+  /** 지금까지 대화 (friend = AI 친구, me = 학습자) */
+  history: { role: 'friend' | 'me'; text: string }[];
+  /** 이번에 학습자가 보낸 말 */
+  message: string;
+  /** 이번이 학습자의 몇 번째 말인지 (1부터) · 전체 몇 번까지인지 — 마지막이면 친구가 대화를 마무리 */
+  turn: number;
+  maxTurns: number;
+  promptVersion: string;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -237,7 +255,7 @@ export interface AiUsageResponse {
   text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

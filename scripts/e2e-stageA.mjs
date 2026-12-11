@@ -105,13 +105,13 @@ async function suite(label, device, isPortrait) {
   // 메뉴 구조
   if (isPortrait) {
     const tabs = await page.getByRole('navigation', { name: '하단 메뉴' }).getByRole('link').allTextContents();
-    check('세로: 하단 탭 = 홈·외우기·복습·컬렉션·더보기', JSON.stringify(tabs.map((t) => t.trim())) === JSON.stringify(['홈', '외우기', '복습', '컬렉션', '더보기']), tabs.join(','));
+    check('세로: 하단 탭 = 홈·외우기·복습·수다·컬렉션·더보기', JSON.stringify(tabs.map((t) => t.trim())) === JSON.stringify(['홈', '외우기', '복습', '수다', '컬렉션', '더보기']), tabs.join(','));
     check('세로: 사이드바 숨김', !(await page.getByRole('navigation', { name: '주 메뉴' }).isVisible()));
   } else {
     const links = (await page.getByRole('navigation', { name: '주 메뉴' }).getByRole('link').allTextContents()).map((t) => t.trim());
     check(
-      '가로: 사이드바 = 학습 메뉴 4 + 콘텐츠 준비·기록·설정',
-      JSON.stringify(links) === JSON.stringify(['홈', '외우기', '복습', '컬렉션', '영상 · 핵심 표현', '표현 노트', '자료 생성', 'Day 정리', '즐겨찾기', '설정']),
+      '가로: 사이드바 = 학습 메뉴 5(오늘의 수다 포함) + 콘텐츠 준비·기록·설정',
+      JSON.stringify(links) === JSON.stringify(['홈', '외우기', '복습', '오늘의 수다', '컬렉션', '영상 · 핵심 표현', '표현 노트', '자료 생성', 'Day 정리', '즐겨찾기', '설정']),
       links.join(','),
     );
     check('가로: 하단 탭 숨김', !(await page.getByRole('navigation', { name: '하단 메뉴' }).isVisible()));

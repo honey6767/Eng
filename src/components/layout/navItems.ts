@@ -3,6 +3,8 @@ import type { IconName } from '@/components/ui/Icon';
 export interface NavItem {
   to: string;
   label: string;
+  /** 하단 탭처럼 좁은 곳에서 쓰는 짧은 이름 */
+  short?: string;
   icon: IconName;
 }
 
@@ -11,6 +13,7 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/', label: '홈', icon: 'home' },
   { to: '/dialogues', label: '외우기', icon: 'chat' },
   { to: '/review', label: '복습', icon: 'review' },
+  { to: '/chat', label: '오늘의 수다', short: '수다', icon: 'smile' },
   { to: '/collection', label: '컬렉션', icon: 'award' },
 ];
 

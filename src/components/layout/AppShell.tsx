@@ -110,7 +110,7 @@ export function AppShell() {
                   }`}
                 >
                   <Icon name={tab.icon} className="size-6" />
-                  {tab.label}
+                  {tab.short ?? tab.label}
                 </Link>
               </li>
             );

@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -204,6 +204,24 @@ export function mockGame(r: AiGameRequest) {
 const firstWord = (c: string) => c.toLowerCase().replace(/[~.?!,]/g, ' ').split(/\s+/).find((w) => w.length >= 2) ?? '';
 
 /** 게임 채점 — 핵심 표현의 첫 단어가 답에 있으면 맞음 */
+/** 가짜 오늘의 수다 — 표현의 첫 단어가 들어 있으면 쓴 것으로 · 마지막 차례면 마무리 인사 */
+export function mockChat(r: AiChatRequest) {
+  const msg = r.message.toLowerCase();
+  const used = r.chunks.filter((c) => {
+    const w = c.toLowerCase().replace(/[~.?!]/g, ' ').trim().split(/\s+/)[0];
+    return !!w && msg.includes(w);
+  });
+  const last = r.turn >= r.maxTurns;
+  return {
+    reply_en: last ? '[친구] That sounds like a great day. Talk to you tomorrow!' : `[친구] Oh nice! Tell me more — what else happened today? (${r.turn})`,
+    reply_ko: last ? '좋은 하루였네. 내일 또 얘기하자!' : '오 좋다! 더 얘기해 줘 — 오늘 또 무슨 일 있었어?',
+    used_chunks: used,
+    natural: used.length ? 'great' : 'ok',
+    corrected: used.length ? '' : r.message.trim(),
+    tip_ko: used.length ? '오늘 표현을 자연스럽게 썼어요!' : '오늘의 표현을 하나 넣어 보세요.',
+  };
+}
+
 export function mockGameCheck(r: AiGameCheckRequest) {
   if (r.mode === 'slot') {
     const w = firstWord(r.chunk);
@@ -286,6 +304,12 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         if (input.task === 'game' && input.items.some((x) => x.en.includes('[한도]'))) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
         const text = JSON.stringify(input.task === 'game' ? mockGame(input) : mockGameCheck(input));
         return { kind: 'completed', text, model: 'gemini-4-hydrogen', usage: { inputTokens: 600, outputTokens: 400, videoTokens: null } };
+      }
+      if (input.task === 'chat') {
+        // '[한도]'가 든 말이면 429 (AI 없이 이어 가기 확인용)
+        createCalls.push(`chat:${input.turn}`);
+        if (input.message.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        return { kind: 'completed', text: JSON.stringify(mockChat(input)), model: 'gemini-4-hydrogen', usage: { inputTokens: 300, outputTokens: 120, videoTokens: null } };
       }
       if (input.task === 'phrases') {
         // '[실패]'가 든 줄이 있으면 처리 후 실패 (실패 기록 확인용)

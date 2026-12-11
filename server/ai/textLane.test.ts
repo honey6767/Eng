@@ -3,7 +3,8 @@ import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHan
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
 import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
-import { buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { createBodyFor } from './gemini.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const T = Date.parse('2026-12-09T12:00:00Z');
@@ -50,6 +51,37 @@ describe('복습 게임 작업 검사', () => {
     expect(p).toContain('Are you up for ~? / could use');
     expect(buildGameCheckPrompt(validateTaskRequest(slot) as never)).toContain('(비워 둠)');
     expect(buildGameCheckPrompt(validateTaskRequest(boss) as never)).toContain('reply_en');
+  });
+});
+
+describe('오늘의 수다 작업 검사', () => {
+  const chat = (p: Record<string, unknown> = {}) => ({ task: 'chat', chunks: ['could use', 'run out of'], history: [{ role: 'friend', text: "Hey! How's your day?" }], message: 'I could use a nap.', turn: 1, maxTurns: 3, promptVersion: 'ch1', ...p });
+
+  it('검사: 표현 1~6개 · 대화 8개 이하 · 역할은 friend/me · 차례는 1~maxTurns(최대 4)', () => {
+    const r = validateTaskRequest(chat());
+    expect(r).toMatchObject({ task: 'chat', turn: 1, maxTurns: 3 });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(chat({ chunks: [] }))).toBeNull();
+    expect(validateTaskRequest(chat({ chunks: Array(7).fill('x') }))).toBeNull();
+    expect(validateTaskRequest(chat({ history: [{ role: 'system', text: 'hi' }] }))).toBeNull();
+    expect(validateTaskRequest(chat({ history: Array(9).fill({ role: 'me', text: 'hi' }) }))).toBeNull();
+    expect(validateTaskRequest(chat({ turn: 4 }))).toBeNull();
+    expect(validateTaskRequest(chat({ maxTurns: 5, turn: 1 }))).toBeNull();
+    expect(validateTaskRequest(chat({ message: ' ' }))).toBeNull();
+    expect(validateTaskRequest(chat({ message: 'x'.repeat(401) }))).toBeNull();
+  });
+
+  it('지시문: 오늘의 표현·대화·방금 한 말 · 마지막 차례면 질문 없이 마무리 · 바로 받기', () => {
+    const p1 = buildChatPrompt(validateTaskRequest(chat()) as never);
+    expect(p1).toContain('could use / run out of');
+    expect(p1).toContain("친구: Hey! How's your day?");
+    expect(p1).toContain('I could use a nap.');
+    expect(p1).toContain('질문을 하나 덧붙입니다');
+    const p3 = buildChatPrompt(validateTaskRequest(chat({ turn: 3 })) as never);
+    expect(p3).toContain('마지막이므로 질문하지 말고');
+    const body = createBodyFor('gemini-4-hydrogen', validateTaskRequest(chat())!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['reply_en', 'reply_ko', 'used_chunks', 'natural', 'corrected', 'tip_ko']);
   });
 });
 

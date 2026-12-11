@@ -10,7 +10,7 @@
  */
 
 import type { AiTaskRequest } from '../../src/types/aiApi.ts';
-import { buildGamePrompt, GAME_SCHEMA, buildGameCheckPrompt, GAMECHECK_SLOT_SCHEMA, GAMECHECK_BOSS_SCHEMA, isTextLaneTask, buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
+import { buildChatPrompt, CHAT_SCHEMA, buildGamePrompt, GAME_SCHEMA, buildGameCheckPrompt, GAMECHECK_SLOT_SCHEMA, GAMECHECK_BOSS_SCHEMA, isTextLaneTask, buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
@@ -145,6 +145,7 @@ export function createBodyFor(model: string, input: AiTaskRequest) {
   if (input.task === 'ask') return buildTextCreateBody(model, buildAskPrompt(input), ASK_SCHEMA);
   if (input.task === 'game') return buildTextCreateBody(model, buildGamePrompt(input), GAME_SCHEMA, true);
   if (input.task === 'gamecheck') return buildTextCreateBody(model, buildGameCheckPrompt(input), input.mode === 'slot' ? GAMECHECK_SLOT_SCHEMA : GAMECHECK_BOSS_SCHEMA, true);
+  if (input.task === 'chat') return buildTextCreateBody(model, buildChatPrompt(input), CHAT_SCHEMA, true);
   if (input.task === 'daysentences') return buildCreateBody(model, input.videoId, input.durationSec, buildDaySentencesPrompt(input), DAYSENTENCES_SCHEMA);
   return buildCreateBody(model, input.videoId, input.durationSec);
 }

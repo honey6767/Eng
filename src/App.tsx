@@ -23,6 +23,7 @@ import { DraftReviewPage } from '@/pages/DraftReviewPage';
 import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
 import { ReviewGamePage } from '@/pages/ReviewGamePage';
+import { ChatPage } from '@/pages/ChatPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
 import { prepController } from '@/services/prep';
@@ -77,6 +78,7 @@ export default function App() {
             <Route path="mistakes" element={<Navigate to="/review?filter=wrong" replace />} />
             <Route path="bookmarks" element={<Navigate to="/review?filter=bookmark" replace />} />
             <Route path="review/game" element={<ReviewGamePage />} />
+            <Route path="chat" element={<ChatPage />} />
             <Route path="practice" element={<PracticePage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="collection" element={<CollectionPage />} />
