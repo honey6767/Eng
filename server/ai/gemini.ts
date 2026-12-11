@@ -297,8 +297,15 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
   const createText = async (input: AiTaskRequest): Promise<GeminiCreateResult> => {
     const ms = Math.max(timeoutMs, GEMINI_SYNC_TIMEOUT_MS);
     const notes: string[] = [];
+    /** 일시적 서버 오류(5xx)를 받은 HTTP 상태 — 그 모델은 건너뛰고 예비 모델로 한 번 넘어간다 */
+    const busy: number[] = [];
     const lost: GeminiCreateResult = { kind: 'unknown', httpStatus: null, message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' };
-    const viaInteractions = async (m: string): Promise<GeminiCreateResult | null> => {
+    const serverError = (m: string, via: string, res: Response, json: Json | null): 'busy' => {
+      busy.push(res.status);
+      notes.push(`${m} ${via} HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
+      return 'busy';
+    };
+    const viaInteractions = async (m: string): Promise<GeminiCreateResult | null | 'busy'> => {
       const r = await post(`${GEMINI_BASE}/interactions`, createBodyFor(m, input), ms);
       if (!r) return lost;
       const { res, json } = r;
@@ -309,12 +316,13 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
         return null;
       }
       if (res.ok && json && typeof json.id === 'string') return { kind: 'created', interactionId: json.id, status: String(json.status ?? '') };
+      if (res.status >= 500) return serverError(m, 'Interactions', res, json);
       const t = terminal(res.status, json);
       if (t) return t;
       notes.push(`${m} Interactions HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
       return null;
     };
-    const viaGenerate = async (m: string): Promise<GeminiCreateResult | null> => {
+    const viaGenerate = async (m: string): Promise<GeminiCreateResult | null | 'busy'> => {
       const r = await post(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, buildGenerateBody(input), ms);
       if (!r) return lost;
       const { res, json } = r;
@@ -324,6 +332,7 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
         const why = String(((json.candidates as Json[] | undefined)?.[0]?.finishReason as string | undefined) ?? (json.promptFeedback as Json | undefined)?.blockReason ?? '');
         return { kind: 'unknown', httpStatus: res.status, message: `Gemini가 빈 답을 돌려줬어요${why ? ` (${why})` : ''}.` };
       }
+      if (res.status >= 500) return serverError(m, 'generateContent', res, json);
       const t = terminal(res.status, json);
       if (t) return t;
       notes.push(`${m} generateContent HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
@@ -332,14 +341,22 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
     const tryModel = async (m: string, only?: 'interactions' | 'generate'): Promise<GeminiCreateResult | null> => {
       if (only !== 'generate') {
         const a = await viaInteractions(m);
+        // 일시적 서버 오류(503 과부하 등) → 같은 모델로 다른 방식은 시도하지 않고 다음(예비) 모델로
+        if (a === 'busy') return null;
         if (a) {
           if (a.kind === 'completed' || a.kind === 'created') Object.assign(workingText, { model: m, via: 'interactions' });
           return a;
         }
       }
       const b = await viaGenerate(m);
+      if (b === 'busy') return null;
       if (b?.kind === 'completed') Object.assign(workingText, { model: m, via: 'generate' });
       return b;
+    };
+    /** 서버 오류만 받고 끝났을 때 — 503(과부하)만이면 처리되지 않은 것이 확실 → 거절(오늘 횟수 되돌림), 그 밖 5xx는 사용한 것으로 */
+    const busyResult = (): GeminiCreateResult => {
+      const message = `Gemini 서버가 지금 붐벼요 — 잠시 뒤 다시 시도해 주세요. (${notes.join(' / ')})`.slice(0, 600);
+      return busy.every((x) => x === 503) ? { kind: 'rejected', httpStatus: 503, reason: 'invalid', message } : { kind: 'unknown', httpStatus: busy[busy.length - 1], message };
     };
 
     const tried: string[] = [];
@@ -356,6 +373,8 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
       const r = await tryModel(m);
       if (r) return r;
     }
+    // 서버 오류(5xx)를 받았으면 이름 문제가 아니므로 모델 목록 찾기는 하지 않는다
+    if (busy.length) return busyResult();
     // 설정한 이름이 모두 안 되면 → 모델 목록에서 실제 API 이름을 찾아 본다 (목록 조회는 무료 한도를 쓰지 않음)
     let found: string[] = [];
     try {

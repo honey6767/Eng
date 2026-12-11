@@ -160,13 +160,41 @@ describe('가벼운 모델 Gemini 호출', () => {
     expect(calls.map((c) => (isI(c) ? `I:${c.body?.model}` : c.url.split('/').pop()))).toEqual(['I:gemini-4-hydrogen', 'gemini-4-hydrogen:generateContent', 'I:gemini-3.8-flash']);
   });
 
-  it('한도 초과(429)·키 거부(403)·서버 오류(5xx)는 다른 모델·방식으로 바꾸지 않고 바로 끝', async () => {
-    for (const [status, kind] of [[429, 'rejected'], [403, 'rejected'], [503, 'unknown']] as const) {
+  it('한도 초과(429)·키 거부(403)는 다른 모델·방식으로 바꾸지 않고 바로 끝', async () => {
+    for (const status of [429, 403]) {
       resetWorkingTextModel();
       const { f, calls } = fake(() => ok({ error: { message: 'x' } }, status));
-      expect(await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(slot)!)).toMatchObject({ kind });
+      expect(await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(slot)!)).toMatchObject({ kind: 'rejected' });
       expect(calls).toHaveLength(1);
     }
+  });
+
+  it('일시적 서버 오류(503 과부하)면 같은 모델 다른 방식은 건너뛰고 예비 모델(gemini-3.8-flash)로 한 번', async () => {
+    const { f, calls } = fake((c) => (c.body?.model === 'gemini-4-hydrogen' ? ok({ error: { code: 503, message: 'The model is overloaded.', status: 'UNAVAILABLE' } }, 503) : ok({ ...completed, model: 'gemini-3.8-flash' })));
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(game())!);
+    expect(r).toMatchObject({ kind: 'completed', model: 'gemini-3.8-flash' });
+    expect(calls.map((c) => c.body?.model)).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
+  });
+
+  it('두 모델 모두 503이면 거절(처리 안 됨 → 오늘 횟수 되돌림) · 모델 목록 찾기 없음 · 그 밖 5xx는 사용한 것으로', async () => {
+    const { f, calls } = fake(() => ok({ error: { message: 'The model is overloaded.' } }, 503));
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(game())!);
+    expect(r).toMatchObject({ kind: 'rejected', httpStatus: 503 });
+    expect((r as { message: string }).message).toContain('붐벼요');
+    expect((r as { message: string }).message).toContain('gemini-3.8-flash Interactions HTTP 503');
+    expect(calls).toHaveLength(2);
+    resetWorkingTextModel();
+    const g = fake((c) => ok({ error: { message: 'internal' } }, c.body?.model === 'gemini-4-hydrogen' ? 503 : 500));
+    expect(await createGeminiClient({ apiKey: 'k', fetch: g.f }).create(validateTaskRequest(game())!)).toMatchObject({ kind: 'unknown', httpStatus: 500 });
+    expect(g.calls).toHaveLength(2);
+  });
+
+  it('503으로 넘어간 뒤 통한 예비 모델을 기억해 다음 요청은 바로 예비 모델로', async () => {
+    const { f, calls } = fake((c) => (c.body?.model === 'gemini-4-hydrogen' ? ok({}, 503) : ok({ ...completed, model: 'gemini-3.8-flash' })));
+    const g = createGeminiClient({ apiKey: 'k', fetch: f });
+    await g.create(validateTaskRequest(game())!);
+    await g.create(validateTaskRequest(slot)!);
+    expect(calls.map((c) => c.body?.model)).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.8-flash']);
   });
 
   it('Interactions가 이 모델을 못 쓰면(400) 같은 모델로 generateContent — 통한 방식을 기억해 다음엔 바로', async () => {
