@@ -85,20 +85,65 @@ export interface GamePack {
   /** 문장 id → 핵심 표현 (저장된 값 우선, 없으면 AI가 문장에서 고른 것) */
   chunks: Record<string, string>;
   slot: { itemId: string; chunk: string; missions: SlotMission[] } | null;
-  opener: { en: string; ko: string; targets: string[] } | null;
+  /** local = AI가 아니라 앱에 들어 있는 기본 첫마디 (AI 평가 없이 스스로 평가) */
+  opener: { en: string; ko: string; targets: string[]; local?: boolean } | null;
+  /** 핵심 표현이 저장돼 있지 않아 앱이 문장에서 직접 고른 문장 id */
+  guessed: string[];
 }
 
 const clean = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const HANGUL = /[가-힣]/;
 
-/** AI 없이: 상황 대신 한국어 뜻, 미션·첫마디 없음 */
-export function fallbackPack(picked: ReviewItem[]): GamePack {
+/**
+ * 핵심 표현이 저장돼 있지 않은 문장 — 앱이 문장에서 직접 고른다 (AI 없이도 R3·R4를 할 수 있게).
+ * ① 자주 쓰는 회화 덩어리(How about / I'm up for / I was wondering if …)가 있으면 그것
+ * ② 짧은 문장(8단어 이하)이면 문장 전체(끝 문장부호 뺌) ③ 긴 문장이면 앞 5단어 + ~
+ */
+const COMMON_CHUNKS = [
+  /\b(?:i'?m|i am|are you|you'?re|we'?re) (?:up for|into|looking forward to|thinking (?:about|of)|about to|supposed to|in the mood for|dying to|used to|not sure (?:if|about)|on my way)\b/i,
+  /\b(?:how about|what about|why don'?t (?:you|we)|would you (?:like to|mind)|do you (?:want to|mind|feel like)|i was wondering if|i can'?t wait to|i feel like|i'?d love to|i'?d like to|i'?m going to|i'?m gonna|have you ever|it'?s time to|make sure|figure out|r[au]n(?:ning)? out of|come up with|end(?:ed)? up|get used to|catch up|hang out|take care of|look(?:ing)? forward to|could (?:really )?use|no big deal|it'?s not a big deal|let me know|it depends on|i'?m afraid|what if|as long as|it turns out)\b/i,
+];
+export function guessChunk(sentence: string): string {
+  const s = sentence.replace(/\s+/g, ' ').trim();
+  for (const re of COMMON_CHUNKS) {
+    const m = s.match(re);
+    if (m) return m[0];
+  }
+  const words = s.replace(/[.!?。]+$/, '').split(' ').filter(Boolean);
+  if (!words.length) return '';
+  return words.length <= 8 ? words.join(' ') : `${words.slice(0, 5).join(' ')} ~`;
+}
+
+/** AI 없이 쓰는 기본 첫마디 — 어떤 표현이든 자연스럽게 대답에 넣을 수 있는 열린 질문 */
+export const LOCAL_OPENERS: { en: string; ko: string }[] = [
+  { en: "Hey, long time no see! What have you been up to lately?", ko: '야, 오랜만이다! 요즘 뭐 하고 지냈어?' },
+  { en: 'So, any plans for this weekend?', ko: '그래서, 이번 주말에 계획 있어?' },
+  { en: 'You look like something is on your mind. What is going on?', ko: '무슨 생각 있는 얼굴인데. 무슨 일이야?' },
+  { en: 'How was your day today? Tell me everything!', ko: '오늘 하루 어땠어? 다 얘기해 줘!' },
+];
+export function localOpener(targets: string[], seed: string): GamePack['opener'] {
+  if (!targets.length) return null;
+  const o = LOCAL_OPENERS[parseInt(hashKey([seed]).slice(0, 6), 36) % LOCAL_OPENERS.length];
+  return { ...o, targets, local: true };
+}
+
+/** AI 없이: 상황 대신 한국어 뜻 · 미션 없음(내 문장 3개) · 첫마디는 앱 기본 질문 · 핵심 표현이 없으면 앱이 문장에서 고름 */
+export function fallbackPack(picked: ReviewItem[], boss: ReviewItem[] = []): GamePack {
+  const chunks: Record<string, string> = {};
+  const guessed: string[] = [];
+  for (const x of picked) {
+    const c = chunkOf(x);
+    chunks[x.id] = c || guessChunk(x.sentence);
+    if (!c && chunks[x.id]) guessed.push(x.id);
+  }
+  const targets = [...new Set(boss.map((b) => chunks[b.id]).filter(Boolean))];
   return {
     ai: false,
     situations: Object.fromEntries(picked.map((x) => [x.id, { text: x.meaning || '(뜻이 없어요 — 문장을 떠올려 보세요)', fromAi: false }])),
-    chunks: Object.fromEntries(picked.map((x) => [x.id, chunkOf(x)])),
+    chunks,
     slot: null,
-    opener: null,
+    opener: localOpener(targets, picked.map((x) => x.id).join('|')),
+    guessed,
   };
 }
 
@@ -116,7 +161,7 @@ const inSentence = (chunk: string, sentence: string) => {
  * - 첫마디: 영어가 있어야. 써야 할 표현은 보스전 문장의 핵심 표현으로 맞춘다
  */
 export function parseGamePack(text: string, picked: ReviewItem[], focus: ReviewItem, boss: ReviewItem[]): GamePack {
-  const base = fallbackPack(picked);
+  const base = fallbackPack(picked, boss);
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(text) as Record<string, unknown>;
@@ -126,7 +171,8 @@ export function parseGamePack(text: string, picked: ReviewItem[], focus: ReviewI
   const items = picked.slice(0, GAME_LIMITS.maxItems);
   const byRef = new Map(items.map((x, i) => [refOf(i), x]));
   const situations = { ...base.situations };
-  const chunks = { ...base.chunks };
+  // 저장된 핵심 표현이 우선 → 없으면 AI가 문장에서 고른 것 → 그것도 없으면 앱이 고른 것(base)
+  const chunks: Record<string, string> = Object.fromEntries(picked.map((x) => [x.id, chunkOf(x)]));
   for (const it of (Array.isArray(raw.items) ? raw.items : []) as Record<string, unknown>[]) {
     const x = typeof it?.ref === 'string' ? byRef.get(it.ref) : undefined;
     if (!x) continue;
@@ -146,12 +192,18 @@ export function parseGamePack(text: string, picked: ReviewItem[], focus: ReviewI
   }
   const focusChunk = chunks[focus.id] || clean(sm?.chunk, GAME_LIMITS.chunkChars);
   const slot = missions.length && focusChunk ? { itemId: focus.id, chunk: focusChunk, missions } : null;
+  const guessed: string[] = [];
+  for (const x of picked) {
+    if (chunks[x.id]) continue;
+    chunks[x.id] = base.chunks[x.id];
+    if (chunks[x.id]) guessed.push(x.id);
+  }
   const op = raw.ai_opener as Record<string, unknown> | undefined;
   const en = clean(op?.en, GAMECHECK_LIMITS.openerChars);
-  const targets = boss.map((b) => chunks[b.id]).filter(Boolean);
-  const opener = en && /[A-Za-z]{2,}/.test(en) && targets.length ? { en, ko: clean(op?.ko, GAMECHECK_LIMITS.openerChars), targets } : null;
-  const ai = Object.values(situations).some((s) => s.fromAi) || !!slot || !!opener;
-  return { ai, situations, chunks, slot, opener };
+  const targets = [...new Set(boss.map((b) => chunks[b.id]).filter(Boolean))];
+  const aiOpener = en && /[A-Za-z]{2,}/.test(en) && targets.length ? { en, ko: clean(op?.ko, GAMECHECK_LIMITS.openerChars), targets } : null;
+  const ai = Object.values(situations).some((s) => s.fromAi) || !!slot || !!aiOpener;
+  return { ai, situations, chunks, slot, opener: aiOpener ?? localOpener(targets, picked.map((x) => x.id).join('|')), guessed };
 }
 
 // ─────────────────────────────────────────────

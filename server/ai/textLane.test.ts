@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHandler.ts';
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
-import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels } from './gemini.ts';
+import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
 import { buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -124,6 +124,7 @@ describe('가벼운 텍스트 모델 몫 (영상 분석 상한과 따로)', () =
 });
 
 describe('가벼운 모델 Gemini 호출', () => {
+  beforeEach(() => resetWorkingTextModel());
   const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
   const completed = { id: 'i1', status: 'completed', model: 'gemini-4-hydrogen', steps: [{ type: 'model_output', content: [{ type: 'text', text: '{"a":1}' }] }] };
 
@@ -137,14 +138,81 @@ describe('가벼운 모델 Gemini 호출', () => {
     expect(DEFAULT_TEXT_MODELS).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
   });
 
-  it('첫 모델이 없는 모델(404)이면 그때만 다음 모델 — 한도 초과(429)는 바꾸지 않음', async () => {
-    const f = vi.fn(async (_u: string, init: RequestInit) => (JSON.parse(String(init.body)).model === 'gemini-4-hydrogen' ? ok({ error: { message: 'models/gemini-4-hydrogen is not found' } }, 404) : ok({ ...completed, model: 'gemini-3.8-flash' })));
-    const r = await createGeminiClient({ apiKey: 'k', fetch: f as unknown as typeof fetch }).create(validateTaskRequest(slot)!);
+  type Call = { url: string; body: Record<string, unknown> | null };
+  /** 주소별 가짜 Gemini — route(url, body)가 응답을 돌려준다 */
+  const fake = (route: (c: Call) => Response) => {
+    const calls: Call[] = [];
+    const f = vi.fn(async (u: string, init?: RequestInit) => {
+      const c = { url: String(u), body: init?.body ? JSON.parse(String(init.body)) : null };
+      calls.push(c);
+      return route(c);
+    });
+    return { f: f as unknown as typeof fetch, calls };
+  };
+  const genOk = (text: string, modelVersion: string) => ok({ candidates: [{ content: { parts: [{ text: 'thinking…', thought: true }, { text }] }, finishReason: 'STOP' }], usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 }, modelVersion });
+  const isI = (c: Call) => c.url.endsWith('/interactions');
+  const isG = (c: Call, m: string) => c.url.endsWith(`/models/${m}:generateContent`);
+
+  it('첫 모델이 Interactions·generateContent 모두 없는 모델(404)이면 다음 모델', async () => {
+    const { f, calls } = fake((c) => (isI(c) && c.body?.model === 'gemini-3.8-flash' ? ok({ ...completed, model: 'gemini-3.8-flash' }) : ok({ error: { message: 'models/gemini-4-hydrogen is not found' } }, 404)));
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(slot)!);
     expect(r).toMatchObject({ kind: 'completed', model: 'gemini-3.8-flash' });
-    expect(f).toHaveBeenCalledTimes(2);
-    const q = vi.fn(async () => ok({ error: { message: 'quota' } }, 429));
-    expect(await createGeminiClient({ apiKey: 'k', fetch: q as unknown as typeof fetch }).create(validateTaskRequest(slot)!)).toMatchObject({ kind: 'rejected', reason: 'quota' });
-    expect(q).toHaveBeenCalledTimes(1);
+    expect(calls.map((c) => (isI(c) ? `I:${c.body?.model}` : c.url.split('/').pop()))).toEqual(['I:gemini-4-hydrogen', 'gemini-4-hydrogen:generateContent', 'I:gemini-3.8-flash']);
+  });
+
+  it('한도 초과(429)·키 거부(403)·서버 오류(5xx)는 다른 모델·방식으로 바꾸지 않고 바로 끝', async () => {
+    for (const [status, kind] of [[429, 'rejected'], [403, 'rejected'], [503, 'unknown']] as const) {
+      resetWorkingTextModel();
+      const { f, calls } = fake(() => ok({ error: { message: 'x' } }, status));
+      expect(await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(slot)!)).toMatchObject({ kind });
+      expect(calls).toHaveLength(1);
+    }
+  });
+
+  it('Interactions가 이 모델을 못 쓰면(400) 같은 모델로 generateContent — 통한 방식을 기억해 다음엔 바로', async () => {
+    const { f, calls } = fake((c) => (isI(c) ? ok({ error: { message: 'Model does not support the Interactions API' } }, 400) : isG(c, 'gemini-4-hydrogen') ? genOk('{"b":2}', 'gemini-4-hydrogen-001') : ok({}, 404)));
+    const g = createGeminiClient({ apiKey: 'k', fetch: f });
+    expect(await g.create(validateTaskRequest(game())!)).toMatchObject({ kind: 'completed', text: '{"b":2}', model: 'gemini-4-hydrogen-001', usage: { inputTokens: 10, outputTokens: 5 } });
+    expect(calls).toHaveLength(2);
+    const gen = calls[1].body as { contents: { parts: { text: string }[] }[]; generationConfig: Record<string, unknown> };
+    expect(gen.contents[0].parts[0].text).toContain('복습 게임');
+    expect(gen.generationConfig).toMatchObject({ responseMimeType: 'application/json' });
+    expect(gen.generationConfig.responseJsonSchema).toBeTruthy();
+    await g.create(validateTaskRequest(slot)!);
+    expect(calls).toHaveLength(3);
+    expect(isG(calls[2], 'gemini-4-hydrogen')).toBe(true);
+  });
+
+  it('설정한 이름이 모두 없으면 모델 목록에서 실제 이름을 찾아 한 번 더', async () => {
+    const list = { models: [{ name: 'models/gemini-3.6-flash', supportedGenerationMethods: ['generateContent'] }, { name: 'models/gemini-4-hydrogen-preview-1210', supportedGenerationMethods: ['generateContent', 'countTokens'] }, { name: 'models/gemini-4-hydrogen-tts', supportedGenerationMethods: ['generateContent'] }] };
+    const { f, calls } = fake((c) => (c.url.includes('/models?') ? ok(list) : isI(c) && c.body?.model === 'gemini-4-hydrogen-preview-1210' ? ok({ ...completed, model: 'gemini-4-hydrogen-preview-1210' }) : ok({ error: { message: 'not found' } }, 404)));
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f }).create(validateTaskRequest(game())!);
+    expect(r).toMatchObject({ kind: 'completed', model: 'gemini-4-hydrogen-preview-1210' });
+    expect(calls).toHaveLength(6);
+  });
+
+  it('끝내 안 되면 모델·방식별 HTTP 상태와 Gemini 메시지를 그대로 알린다 (한도를 쓰지 않은 거절)', async () => {
+    const { f } = fake((c) => (c.url.includes('/models?') ? ok({ models: [] }) : ok({ error: { message: `bad ${isI(c) ? 'interactions' : 'generate'}` } }, isI(c) ? 400 : 404)));
+    const log = vi.fn();
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f, log }).create(validateTaskRequest(game())!);
+    expect(r).toMatchObject({ kind: 'rejected', reason: 'invalid' });
+    const msg = (r as { message: string }).message;
+    expect(msg).toContain('gemini-4-hydrogen Interactions HTTP 400: bad interactions');
+    expect(msg).toContain('gemini-3.8-flash generateContent HTTP 404');
+    expect(msg).toContain('모델 목록에 맞는 모델 없음');
+    expect(msg).not.toContain('k\'');
+    expect(log).toHaveBeenCalled();
+  });
+
+  it('pickDiscoveredModels: 원하는 순서·generateContent 지원·tts 등 제외', () => {
+    const names = [
+      { name: 'models/gemini-3.8-flash-preview', methods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen-exp', methods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen-live', methods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen-x', methods: ['countTokens'] },
+    ];
+    expect(pickDiscoveredModels(names, ['gemini-4-hydrogen', 'gemini-3.8-flash'], [])).toEqual(['gemini-4-hydrogen-exp', 'gemini-3.8-flash-preview']);
+    expect(pickDiscoveredModels(names, ['gemini-4-hydrogen'], ['gemini-4-hydrogen-exp'])).toEqual([]);
   });
 
   it('바로 끝나지 않으면(진행 중) 기존처럼 조회로 이어 간다', async () => {

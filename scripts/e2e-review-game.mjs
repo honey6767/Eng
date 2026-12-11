@@ -58,7 +58,7 @@ const dialogue = (tag = '') => ({
   ],
 });
 
-const seed = (page, tag) =>
+const seed = (page, tag, D0 = dialogue(tag)) =>
   page.evaluate(
     ({ D, NOW, AGO }) =>
       new Promise((resolve, reject) => {
@@ -74,7 +74,7 @@ const seed = (page, tag) =>
         };
         req.onerror = () => reject(req.error);
       }),
-    { D: dialogue(tag), NOW, AGO },
+    { D: D0, NOW, AGO },
   );
 
 const readMeta = (page, key) =>
@@ -103,6 +103,12 @@ const readStore = (page, store) =>
       }),
     store,
   );
+
+/** 핵심 표현 정보가 전혀 없는 대화문 (Chunk 표시 없음) — 저장된 핵심 표현이 없는 문장으로 게임 */
+const plainDialogue = (tag) => {
+  const d = dialogue(tag);
+  return { ...d, chunkUsages: [], lines: d.lines.map((l) => ({ ...l, segments: [{ kind: 'connector', text: l.segments.map((g) => g.text).join(' ') }] })) };
+};
 
 /** 암기 4단계에서 세 줄 모두 '✗ 이 줄 틀렸어요' + l2는 단어도 하나 더 틀림 → 보관함 3문장 */
 async function fillBox(page) {
@@ -300,6 +306,44 @@ try {
   const u2 = await p2.evaluate(async () => (await fetch('/api/ai/usage', { method: 'POST' })).json());
   check('한도 초과는 가벼운 모델 몫만 막음 (16/16) · 영상 분석 몫은 그대로 (0)', u2.text?.used === 16 && u2.requests === 0, JSON.stringify({ text: u2.text, requests: u2.requests }));
   await ctx2.close();
+
+  // ── 핵심 표현이 저장되지 않은 문장 + AI 실패 → 그래도 R3·R4를 건너뛰지 않음 (앱이 고른 표현 · 앱 기본 질문) ──
+  const ctx3 = await browser.newContext({ ...devices['iPad (gen 7)'] });
+  const p3 = await ctx3.newPage();
+  p3.on('pageerror', (e) => errors.push(`pageerror3: ${e.message}`));
+  await p3.goto(`${BASE}/settings`);
+  await p3.locator('main').first().waitFor();
+  await p3.waitForTimeout(500);
+  await seed(p3, ' [한도]', plainDialogue(' [한도]'));
+  const items3 = await fillBox(p3);
+  check('준비: 핵심 표현 없는 문장 3개', items3.length === 3 && items3.every((x) => !x.coreChunk && !x.focus), items3.map((x) => x.coreChunk || '-').join(','));
+  await p3.goto(`${BASE}/review/game`);
+  await p3.getByTestId('game-start').click();
+  while (!(await p3.getByTestId('r2-card').count())) {
+    await p3.getByTestId('r1-rate-hard').click();
+    await p3.waitForTimeout(400);
+  }
+  for (let i = 0; i < 3; i++) {
+    await p3.getByTestId('r2-reveal').click();
+    await p3.getByTestId('r2-pass').click();
+  }
+  await p3.getByTestId('r3-card').waitFor({ timeout: 5000 });
+  const chunk3 = (await p3.getByTestId('r3-chunk').innerText()).trim();
+  check('AI 실패 + 핵심 표현 없음 → R3를 건너뛰지 않음 · 앱이 문장에서 고른 표현으로 3연타', chunk3.length > 2 && (await p3.getByTestId('r3-guessed').count()) === 1 && (await p3.getByTestId('r3-fallback').count()) === 1, chunk3);
+  for (let i = 0; i < 3; i++) {
+    await p3.getByTestId('r3-input').fill(`${chunk3.replace(/~/g, '')} today`);
+    await p3.getByTestId('r3-submit').click();
+  }
+  await p3.getByTestId('r3-self-pass').click();
+  await p3.getByTestId('r4-card').waitFor({ timeout: 5000 });
+  const t3 = await p3.getByTestId('r4-target').allInnerTexts();
+  check('R4도 건너뛰지 않음 · 앱 기본 질문(첫마디) + 꼭 쓸 표현 · 보내기(AI) 없이 스스로 평가', (await p3.getByTestId('r4-opener').innerText()).length > 5 && (await p3.getByTestId('r4-fallback').count()) === 1 && t3.length >= 1 && (await p3.getByTestId('r4-send').count()) === 0, t3.join(' / '));
+  await p3.getByTestId('r4-input').fill(t3.map((t) => t.replace(/[✓~]/g, '').trim()).join('. '));
+  await p3.screenshot({ path: `${SHOTS}/game-07-nochunk.png`, fullPage: true });
+  await p3.getByTestId('r4-self-pass').click();
+  await p3.getByTestId('game-done').waitFor();
+  check('핵심 표현 없어도 결과 저장 (문장 3개)', (await p3.getByTestId('game-result-row').count()) === 3);
+  await ctx3.close();
   check('콘솔·페이지 오류 없음', errors.length === 0, errors.slice(0, 3).join(' / '));
 } catch (e) {
   check('실행 중 오류 없음', false, String(e?.stack ?? e).slice(0, 500));

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ReviewItem } from '@/repositories/reviewItemStore';
 import { createReviewState } from '@/services/scheduler';
-import { bossOf, buildBossCheck, buildGameRequest, buildSlotCheck, fallbackPack, focusOf, parseBossCheck, parseGamePack, parseSlotCheck, pickGameItems, ratingOf, sentenceBlanks, usesChunk } from './game';
+import { bossOf, buildBossCheck, buildGameRequest, buildSlotCheck, fallbackPack, focusOf, guessChunk, LOCAL_OPENERS, parseBossCheck, parseGamePack, parseSlotCheck, pickGameItems, ratingOf, sentenceBlanks, usesChunk } from './game';
 
 const NOW = new Date('2026-12-09T10:00:00');
 const item = (id: string, p: Partial<ReviewItem> = {}): ReviewItem => ({
@@ -59,9 +59,36 @@ describe('AI 재료 요청·검사', () => {
     expect(p.opener).toEqual({ en: 'Long week, huh? Got any plans?', ko: '긴 한 주였지? 계획 있어?', targets: ['Are you up for ~?', 'could use'] });
   });
 
-  it('깨진 결과·AI 없음: 뜻으로 상황, 미션·첫마디 없음', () => {
-    expect(parseGamePack('{oops', xs, xs[0], xs)).toEqual(fallbackPack(xs));
-    expect(fallbackPack(xs)).toMatchObject({ ai: false, slot: null, opener: null, situations: { 'ri|a': { text: '뜻 a', fromAi: false } } });
+  it('깨진 결과·AI 없음: 뜻으로 상황 · 미션 없음 · 첫마디는 앱 기본 질문(local) · 핵심 표현이 없으면 앱이 고름', () => {
+    expect(parseGamePack('{oops', xs, xs[0], xs)).toEqual(fallbackPack(xs, xs));
+    const p = fallbackPack(xs, xs);
+    expect(p).toMatchObject({ ai: false, slot: null, situations: { 'ri|a': { text: '뜻 a', fromAi: false } } });
+    expect(p.chunks).toEqual({ 'ri|a': 'Are you up for ~?', 'ri|b': 'could use' });
+    expect(p.guessed).toEqual(['ri|b']);
+    expect(p.opener).toMatchObject({ local: true, targets: ['Are you up for ~?', 'could use'] });
+    expect(LOCAL_OPENERS.map((o) => o.en)).toContain(p.opener!.en);
+    // 같은 문장 묶음이면 같은 질문
+    expect(fallbackPack(xs, xs).opener!.en).toBe(p.opener!.en);
+  });
+
+  it('AI 결과에 첫마디가 없으면 앱 기본 질문 · AI가 고른 Chunk가 문장에 없으면 앱이 고른 것', () => {
+    const q = [item('a', { sentence: 'I was wondering if you could help me.', coreChunk: '' }), item('b', { sentence: 'Honestly the movie last night was way too long for me.', coreChunk: '' })];
+    const p = parseGamePack(JSON.stringify({ items: [{ ref: 'i1', chunk: 'nope', situation_kr: '부탁할 때' }], slot_missions: { missions: [] } }), q, q[0], q);
+    expect(p.ai).toBe(true);
+    expect(p.chunks).toEqual({ 'ri|a': 'I was wondering if', 'ri|b': 'Honestly the movie last night ~' });
+    expect(p.guessed).toEqual(['ri|a', 'ri|b']);
+    expect(p.slot).toBeNull();
+    expect(p.opener).toMatchObject({ local: true, targets: ['I was wondering if', 'Honestly the movie last night ~'] });
+  });
+
+  it('guessChunk: 자주 쓰는 회화 덩어리 → 짧은 문장은 전체 → 긴 문장은 앞 5단어 ~', () => {
+    expect(guessChunk("How about grabbing lunch tomorrow?")).toBe('How about');
+    expect(guessChunk("I'm looking forward to the trip.")).toBe("I'm looking forward to");
+    expect(guessChunk('We ran out of milk again.')).toBe('ran out of');
+    expect(guessChunk('I could really use a cup of coffee right now.')).toBe('could really use');
+    expect(guessChunk('That sounds great!')).toBe('That sounds great');
+    expect(guessChunk('Honestly the movie last night was way too long for me.')).toBe('Honestly the movie last night ~');
+    expect(guessChunk('  ')).toBe('');
   });
 });
 

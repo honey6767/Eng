@@ -64,12 +64,12 @@ export type PackOutcome = { pack: GamePack; error: { code: string; message: stri
  */
 export async function requestPack(setup: GameSetup, onWait?: (note: string) => void, signal?: AbortSignal, deps: TaskDeps = gameDeps, now = new Date()): Promise<PackOutcome> {
   const { items, focus, boss } = setup;
-  if (!items.length || !focus || !boss.length) return { pack: fallbackPack(items), error: null };
+  if (!items.length || !focus || !boss.length) return { pack: fallbackPack(items, boss), error: null };
   const body = buildGameRequest(items, focus, boss);
   const key = `game:${AI_GAME_PROMPT_VERSION}:${toDateKey(now)}:${hashKey(items.map((x) => x.id))}`;
   const retryFailed = (await deps.store.getTask(key))?.status === 'failed';
   const out = await runAiTask(key, () => body, deps, (p) => p.phase === 'processing' && p.note && onWait?.(p.note), signal, { origin: 'user', retryFailed });
-  if (!out.ok) return { pack: fallbackPack(items), error: { code: out.code, message: out.message } };
+  if (!out.ok) return { pack: fallbackPack(items, boss), error: { code: out.code, message: out.message } };
   const pack = parseGamePack(out.text, items, focus, boss);
   return { pack, error: pack.ai ? null : { code: 'invalid_result', message: 'AI 결과를 읽지 못해 AI 없이 진행해요.' } };
 }

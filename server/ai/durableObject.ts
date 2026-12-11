@@ -111,7 +111,7 @@ export class AiLedger {
       return new Response(JSON.stringify(readUsage(this.store, parseCaps(this.env))), { status: 200, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
     }
     const body = await request.json().catch(() => null);
-    const gemini = createGeminiClient({ apiKey: this.env.GEMINI_API_KEY?.trim() || null, model: this.env.GEMINI_MODEL, textModels: parseTextModels(this.env.GEMINI_TEXT_MODEL), fetch: (i, init) => fetch(i, init) });
+    const gemini = createGeminiClient({ apiKey: this.env.GEMINI_API_KEY?.trim() || null, model: this.env.GEMINI_MODEL, textModels: parseTextModels(this.env.GEMINI_TEXT_MODEL), fetch: (i, init) => fetch(i, init), log: (m) => console.warn(m) });
     const result = await handleAiExtract({ idempotencyKey: request.headers.get('Idempotency-Key'), body }, { store: this.store, gemini, caps: parseCaps(this.env) });
     // 정리 알람이 없으면 하나 예약 (setAlarm은 행 쓰기 1건)
     if ((await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + ALARM_EVERY_MS);

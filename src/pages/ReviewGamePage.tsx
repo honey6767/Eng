@@ -5,6 +5,7 @@ import { MASTERY_LABEL, MASTERY_MAX } from '@/repositories/reviewItemStore';
 import {
   checkBoss,
   checkSlot,
+  fallbackPack,
   loadGame,
   rateDialogue,
   requestPack,
@@ -141,13 +142,7 @@ export function ReviewGamePage() {
   );
 }
 
-const fallbackOf = (setup: GameSetup): GamePack => ({
-  ai: false,
-  situations: Object.fromEntries(setup.items.map((x) => [x.id, { text: x.meaning || '(뜻이 없어요 — 문장을 떠올려 보세요)', fromAi: false }])),
-  chunks: Object.fromEntries(setup.items.map((x) => [x.id, (x.coreChunk || x.focus || '').trim()])),
-  slot: null,
-  opener: null,
-});
+const fallbackOf = (setup: GameSetup): GamePack => fallbackPack(setup.items, setup.boss);
 
 function RoundBar({ phase, onQuit }: { phase: Phase; onQuit: () => void }) {
   const cur = ROUNDS.find((r) => r.key === phase)!;
@@ -482,6 +477,11 @@ function R3Slots({ focus, pack, onResult, onDone }: { focus: ReviewItem; pack: G
           {chunk}
         </p>
         <p className="mt-1 text-sm text-muted en">{focus.sentence}</p>
+        {pack.guessed.includes(focus.id) && (
+          <p className="mt-1 text-xs text-subtle" data-testid="r3-guessed">
+            핵심 표현이 저장돼 있지 않아 앱이 문장에서 골랐어요.
+          </p>
+        )}
       </div>
       {!slot && (
         <p className="rounded-xl bg-warn-soft/60 px-3 py-2 text-sm text-warn" data-testid="r3-fallback">
@@ -574,7 +574,9 @@ const MAX_BOSS_TRIES = 2;
 
 function R4Boss({ boss, pack, onResult, onDone }: { boss: ReviewItem[]; pack: GamePack; onResult: (r: Record<string, boolean>) => void; onDone: () => void }) {
   const opener = pack.opener;
-  const targets = opener?.targets ?? boss.map((b) => pack.chunks[b.id]);
+  /** AI 친구의 첫마디일 때만 AI 평가 (앱 기본 질문이면 스스로 평가) */
+  const aiOpener = opener && !opener.local ? opener : null;
+  const targets = opener?.targets ?? [...new Set(boss.map((b) => pack.chunks[b.id]).filter(Boolean))];
   const [mine, setMine] = useState('');
   const [showKo, setShowKo] = useState(false);
   const [tries, setTries] = useState<{ answer: string; result: BossResult }[]>([]);
@@ -584,10 +586,10 @@ function R4Boss({ boss, pack, onResult, onDone }: { boss: ReviewItem[]; pack: Ga
   const usedLocal = targets.map((t) => usesChunk(mine, t));
   const itemOf = (chunk: string) => boss.find((b) => pack.chunks[b.id] === chunk);
   const send = async () => {
-    if (!opener) return;
+    if (!aiOpener) return;
     setBusy(true);
     setError(null);
-    const r = await checkBoss(opener, mine);
+    const r = await checkBoss(aiOpener, mine);
     setBusy(false);
     if (!r.ok) return setError(r.message);
     setTries((t) => [...t, { answer: mine.trim(), result: r.result }]);
@@ -616,6 +618,11 @@ function R4Boss({ boss, pack, onResult, onDone }: { boss: ReviewItem[]; pack: Ga
           </span>
         ))}
       </div>
+      {opener?.local && (
+        <p className="rounded-xl bg-warn-soft/60 px-3 py-2 text-sm text-warn" data-testid="r4-fallback">
+          AI 친구 대신 앱의 기본 질문이에요. 위 표현을 넣어 2~3문장으로 대답한 뒤 스스로 평가해요.
+        </p>
+      )}
       {opener ? (
         <div className="flex items-start gap-2.5">
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-ink/80 text-sm font-bold text-white">🙋</span>
@@ -667,12 +674,12 @@ function R4Boss({ boss, pack, onResult, onDone }: { boss: ReviewItem[]; pack: Ga
             </p>
           )}
           <div className="flex flex-wrap gap-2">
-            {opener && (
+            {aiOpener && (
               <Button disabled={busy || mine.trim().length < 2} onClick={() => void send()} data-testid="r4-send">
                 {busy ? 'AI가 듣는 중…' : last ? '다시 답하기 (AI 평가 1회)' : '보내기 (AI 평가 1회)'}
               </Button>
             )}
-            {(!opener || error) && (
+            {(!aiOpener || error) && (
               <>
                 <Button variant="secondary" disabled={mine.trim().length < 2} onClick={() => finish(false, mine)} data-testid="r4-self-fail">
                   아직 어려워요
