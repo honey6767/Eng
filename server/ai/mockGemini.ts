@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -222,6 +222,56 @@ export function mockChat(r: AiChatRequest) {
   };
 }
 
+/** 표현 기본형 → 대사에 넣을 글자 (~·대안 표기 정리) */
+const cleanChunk = (t: string) => t.split(/\s+\/\s+/)[0].replace(/\s*~\s*/g, ' ').replace(/\s+/g, ' ').trim().replace(/[.?!,]+$/, '');
+
+/** 가짜 표현 모음 → 대화문 — 메모의 '- 표현 (뜻)' 줄에서 표현을 골라 한 줄씩 넣는다 */
+export function mockNotesDialogue(r: AiNotesDialogueRequest) {
+  const picked: { text: string; meaningKo: string }[] = [];
+  for (const raw of r.notes.split('\n')) {
+    const m = raw.match(/^\s*[-•*]\s*([A-Za-z][^()（]*?)\s*[(（]([^)）]*)[)）]\s*$/);
+    if (!m) continue;
+    const text = m[1].trim();
+    if (text.split(/\s+/).length > 8 || picked.some((p) => p.text.toLowerCase() === text.toLowerCase())) continue;
+    picked.push({ text, meaningKo: m[2].trim() });
+    if (picked.length >= 6) break;
+  }
+  const chunks = picked.map((p) => ({ ...p, nuance: `${p.text}의 뉘앙스`, example: { en: `[예문] ${cleanChunk(p.text)}.`, ko: '[예문]' } }));
+  const lines = [
+    { speaker: 'A', en: 'Hey, what are you up to tonight?', ko: '야, 오늘 밤에 뭐 해?', chunks: [] as { text: string; usedAs: string }[] },
+    ...picked.map((p, i) => ({ speaker: i % 2 ? 'A' : 'B', en: `Well, ${cleanChunk(p.text)}, you know?`, ko: `음, ${p.meaningKo}, 알잖아?`, chunks: [{ text: p.text, usedAs: cleanChunk(p.text) }] })),
+    { speaker: picked.length % 2 ? 'A' : 'B', en: 'Sounds good. See you later!', ko: '좋아. 나중에 봐!', chunks: [] },
+  ];
+  return { title: '[가짜] 표현 모음 대화', situation: r.situationHint || '퇴근 후 친구와의 대화', chunks, lines, notes: `표현 ${picked.length}개를 넣었어요.` };
+}
+
+/** 가짜 다른 상황 대화 — 3번째 줄(0부터 2)이 빈칸 */
+export function mockSituDialogue(r: AiSituDialogueRequest) {
+  const c = cleanChunk(r.chunk);
+  const place = r.avoid.length ? `상황 ${r.avoid.length + 1}` : '이삿날 친구 집';
+  return {
+    situationKo: `[가짜] ${place}에서 나누는 대화`,
+    lines: [
+      { speaker: 'A', en: 'Wow, you finally moved in!', ko: '와, 드디어 이사했구나!' },
+      { speaker: 'B', en: 'Yeah, but the boxes are everywhere.', ko: '응, 근데 상자가 사방에 있어.' },
+      { speaker: 'A', en: `Honestly, ${c} this weekend.`, ko: `솔직히 이번 주말엔 (${r.meaningKo || '그 표현'}).` },
+      { speaker: 'B', en: 'Haha, I totally get it.', ko: '하하, 완전 이해해.' },
+    ],
+    blankIndex: 2,
+    hintKo: `솔직히 이번 주말엔 (${r.meaningKo || '그 표현'})`,
+  };
+}
+
+/** 가짜 첨삭 — 표현의 첫 단어가 있으면 씀, 첫 글자가 소문자면 고침 */
+export function mockSituCheck(r: AiSituCheckRequest) {
+  const used = r.answer.toLowerCase().includes(firstWord(r.chunk));
+  const a = r.answer.trim();
+  const lower = /^[a-z]/.test(a);
+  const corrected = lower ? a[0].toUpperCase() + a.slice(1) : a;
+  const fixes = lower ? [{ wrong: a.split(/\s+/)[0], right: corrected.split(/\s+/)[0], whyKo: '문장 첫 글자는 대문자로 써요.' }] : [];
+  return { verdict: used ? (lower ? 'ok' : 'great') : 'wrong', usedChunk: used, corrected, fixes, better: r.modelAnswer, commentKo: used ? '표현을 상황에 맞게 잘 썼어요.' : `'${r.chunk}'을 넣어 말해 보세요.` };
+}
+
 export function mockGameCheck(r: AiGameCheckRequest) {
   if (r.mode === 'slot') {
     const w = firstWord(r.chunk);
@@ -310,6 +360,14 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         createCalls.push(`chat:${input.turn}`);
         if (input.message.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
         return { kind: 'completed', text: JSON.stringify(mockChat(input)), model: 'gemini-4-hydrogen', usage: { inputTokens: 300, outputTokens: 120, videoTokens: null } };
+      }
+      if (input.task === 'notesdlg' || input.task === 'situdlg' || input.task === 'situcheck') {
+        // '[한도]'가 들어 있으면 429 (가벼운 모델 몫이 막혔을 때 확인용)
+        createCalls.push(input.task);
+        const probe = input.task === 'notesdlg' ? input.notes : input.task === 'situdlg' ? input.chunk : input.answer;
+        if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        const out = input.task === 'notesdlg' ? mockNotesDialogue(input) : input.task === 'situdlg' ? mockSituDialogue(input) : mockSituCheck(input);
+        return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 500, outputTokens: 400, videoTokens: null } };
       }
       if (input.task === 'phrases') {
         // '[실패]'가 든 줄이 있으면 처리 후 실패 (실패 기록 확인용)

@@ -72,7 +72,7 @@ export function DialogueDetailPage() {
             <p className="text-xs font-semibold text-muted">대화 상황</p>
             <p className="mt-1 text-[15px]">{dialogue.situation}</p>
             <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-              <Badge tone="brand">{dialogue.kind === 'original' ? '영상 원본 대화문' : '통합 대화문'}</Badge>
+              <Badge tone="brand">{dialogue.kind === 'original' ? '영상 원본 대화문' : dialogue.origin === 'notes' ? '표현 모음 대화문' : '통합 대화문'}</Badge>
               {dialogue.isSample && <Badge>샘플</Badge>}
               {dialogue.sourceDays?.map((d) => (
                 <Badge key={d} tone="info">
@@ -136,7 +136,7 @@ export function DialogueDetailPage() {
                         {u.kind === 'extra' && <Badge tone="info">✨ 유용한 회화 표현</Badge>}
                         {u.kind === 'core' && <Badge tone="key">★ 핵심 Chunk</Badge>}
                         <Badge tone={u.dayNumber ? 'info' : 'neutral'}>
-                          {(u.dayNumber ? `Day ${u.dayNumber}` : '일반 영상') + (u.kind === 'extra' ? ' 문장에서 찾음' : '에서 배움')}
+                          {dialogue.origin === 'notes' ? '표현 모음에서 고름' : (u.dayNumber ? `Day ${u.dayNumber}` : '일반 영상') + (u.kind === 'extra' ? ' 문장에서 찾음' : '에서 배움')}
                         </Badge>
                       </div>
                       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">

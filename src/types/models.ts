@@ -315,6 +315,10 @@ export interface Dialogue extends BaseRecord {
   unusedLearningItemIds?: string[];
   /** 이 대화문을 만든 AI 요청 식별자 */
   aiRequestId?: string;
+  /** notes = '표현 모음으로 대화문 만들기'로 만든 대화문 (붙여 넣은 메모에서 고른 표현) */
+  origin?: 'notes';
+  /** origin=notes — 붙여 넣은 메모 원문 (다시 만들 때 쓰도록 보관) */
+  sourceNotes?: string;
   /** 빈칸 암기 자료 (AI 없이 기기에서 계산) */
   blankPlan?: BlankPlan;
   /**

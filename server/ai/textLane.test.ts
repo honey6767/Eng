@@ -3,7 +3,7 @@ import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHan
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
 import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
-import { buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
 import { createBodyFor } from './gemini.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -82,6 +82,56 @@ describe('오늘의 수다 작업 검사', () => {
     const body = createBodyFor('gemini-4-hydrogen', validateTaskRequest(chat())!) as { background: boolean; response_format: { schema: { required: string[] } } };
     expect(body.background).toBe(false);
     expect(body.response_format.schema.required).toEqual(['reply_en', 'reply_ko', 'used_chunks', 'natural', 'corrected', 'tip_ko']);
+  });
+});
+
+describe('표현 모음 → 대화문 · 다른 상황 대화문 작업 검사', () => {
+  const notes = (p: Record<string, unknown> = {}) => ({ task: 'notesdlg', notes: '- after work (퇴근하고)\n- end up ~ing (결국 ~하게 되다)', lineCount: 10, situationHint: '', promptVersion: 'nd1', ...p });
+  const situ = (p: Record<string, unknown> = {}) => ({ task: 'situdlg', chunk: 'end up ~ing', meaningKo: '결국 ~하게 되다', sentence: 'I ended up going to a cafe.', avoid: [], promptVersion: 'sd1', ...p });
+  const check = (p: Record<string, unknown> = {}) => ({
+    task: 'situcheck', chunk: 'end up ~ing', situationKo: '이사한 친구 집', lines: [{ speaker: 'A', en: 'How was the weekend?' }, { speaker: 'B', en: '____' }], hintKo: '결국 하루 종일 상자 정리했어', modelAnswer: 'I ended up unpacking boxes all day.', answer: 'i end up unpack boxes all day', promptVersion: 'sd1', ...p,
+  });
+
+  it('notesdlg 검사: 10~6000자 · 줄 수 6~16 · 상황 200자 이하 · 가벼운 모델 · 바로 받기', () => {
+    const r = validateTaskRequest(notes());
+    expect(r).toMatchObject({ task: 'notesdlg', lineCount: 10 });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(notes({ notes: 'short' }))).toBeNull();
+    expect(validateTaskRequest(notes({ notes: 'x'.repeat(6001) }))).toBeNull();
+    expect(validateTaskRequest(notes({ lineCount: 5 }))).toBeNull();
+    expect(validateTaskRequest(notes({ lineCount: 17 }))).toBeNull();
+    expect(validateTaskRequest(notes({ situationHint: 'x'.repeat(201) }))).toBeNull();
+    const p = buildNotesDialoguePrompt(r as never);
+    expect(p).toContain('- end up ~ing (결국 ~하게 되다)');
+    expect(p).toContain('메모에 있는 표현만 고릅니다');
+    expect(p).toContain('약 10줄');
+    expect(buildNotesDialoguePrompt(validateTaskRequest(notes({ situationHint: '카페에서' })) as never)).toContain('상황: 카페에서');
+    const body = createBodyFor('gemini-4-hydrogen', r!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['title', 'situation', 'chunks', 'lines', 'notes']);
+  });
+
+  it('situdlg/situcheck 검사·지시문', () => {
+    const r = validateTaskRequest(situ({ avoid: ['카페에서 공부'] }));
+    expect(r).toMatchObject({ task: 'situdlg', chunk: 'end up ~ing' });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(situ({ chunk: '' }))).toBeNull();
+    expect(validateTaskRequest(situ({ avoid: Array(6).fill('x') }))).toBeNull();
+    const p = buildSituDialoguePrompt(r as never);
+    expect(p).toContain('전혀 다른 일상 상황');
+    expect(p).toContain('카페에서 공부');
+    expect(p).toContain('I ended up going to a cafe.');
+    const c = validateTaskRequest(check());
+    expect(c).toMatchObject({ task: 'situcheck', answer: 'i end up unpack boxes all day' });
+    expect(isTextLaneTask(c!)).toBe(true);
+    expect(validateTaskRequest(check({ answer: ' ' }))).toBeNull();
+    expect(validateTaskRequest(check({ lines: [{ speaker: 'C', en: 'x' }, { speaker: 'A', en: 'y' }] }))).toBeNull();
+    const cp = buildSituCheckPrompt(c as never);
+    expect(cp).toContain('B: ____');
+    expect(cp).toContain('빨간 펜');
+    const body = createBodyFor('gemini-4-hydrogen', c!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['verdict', 'usedChunk', 'corrected', 'fixes', 'better', 'commentKo']);
   });
 });
 

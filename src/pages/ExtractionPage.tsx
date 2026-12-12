@@ -40,6 +40,15 @@ export function ExtractionPage() {
   return (
     <div className="space-y-5" data-testid="extraction-page">
       <PageHeader title="자료 생성" description="영상마다 자막 → 원문 문장·Chunk → 공통 Chunk·Day 대화문을 자동으로 만들어요. 실패한 것만 다시 시도할 수 있어요." />
+      <Card className="flex flex-wrap items-center justify-between gap-3 p-4" data-testid="notes-cta">
+        <div className="min-w-0">
+          <p className="font-bold">표현 모음으로 대화문 만들기</p>
+          <p className="text-sm text-muted">AI와 공부한 대화나 표현 목록을 붙여 넣으면 핵심 표현을 골라 A/B 대화문을 만들어요. 5단계 암기·북마크·복습 게임에 그대로 쓸 수 있어요.</p>
+        </div>
+        <LinkButton to="/extraction/notes" size="sm" data-testid="notes-cta-open">
+          만들기
+        </LinkButton>
+      </Card>
       <PrepStatusCard full />
       <h2 className="pt-2 font-bold">AI 자막 확인</h2>
 

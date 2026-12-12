@@ -35,7 +35,8 @@
     "e2e:sync": "node scripts/e2e-sync-practice.mjs",
     "e2e:bookmarks": "node scripts/e2e-bookmarks.mjs",
     "e2e:chat": "node scripts/e2e-chat.mjs",
-    "e2e:drag": "node scripts/e2e-drag.mjs"
+    "e2e:drag": "node scripts/e2e-drag.mjs",
+    "e2e:notes": "node scripts/e2e-notes.mjs"
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.2.8",

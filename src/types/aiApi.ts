@@ -232,6 +232,54 @@ export interface AiChatRequest {
   promptVersion: string;
 }
 
+/**
+ * 표현 모음 → 대화문 — 학습자가 붙여 넣은 AI 대화·표현 목록에서 핵심 표현을 골라 A/B 대화문 1개를 만든다 (가벼운 텍스트 모델)
+ */
+export const AI_NOTESDLG_PROMPT_VERSION = 'nd1';
+export const NOTESDLG_LIMITS = { minChars: 10, maxChars: 6000, minLines: 6, maxLines: 16, titleChars: 60 } as const;
+
+export interface AiNotesDialogueRequest {
+  task: 'notesdlg';
+  /** 붙여 넣은 글 그대로 */
+  notes: string;
+  /** 원하는 대화 줄 수 */
+  lineCount: number;
+  /** 원하는 상황 (비우면 AI가 고름) */
+  situationHint: string;
+  promptVersion: string;
+}
+
+/**
+ * 다른 상황 대화문 완성 — 저장한 Chunk를 완전히 다른 일상 상황의 짧은 A/B 대화에 넣고, 그 줄을 빈칸으로 (가벼운 텍스트 모델)
+ */
+export const AI_SITUDLG_PROMPT_VERSION = 'sd1';
+export const SITU_LIMITS = { chunkChars: 120, meaningChars: 200, sentenceChars: 500, maxAvoid: 5, avoidChars: 120, lineChars: 300, maxLines: 8, answerChars: 400 } as const;
+
+export interface AiSituDialogueRequest {
+  task: 'situdlg';
+  /** 연습할 Chunk */
+  chunk: string;
+  meaningKo: string;
+  /** 처음 배운 문장 (이 상황과 겹치지 않게) */
+  sentence: string;
+  /** 전에 연습한 상황 (또 나오지 않게) */
+  avoid: string[];
+  promptVersion: string;
+}
+
+export interface AiSituCheckRequest {
+  task: 'situcheck';
+  chunk: string;
+  situationKo: string;
+  /** 빈칸 앞뒤 대사 (빈칸 줄은 '____') */
+  lines: { speaker: 'A' | 'B'; en: string }[];
+  hintKo: string;
+  /** 앱이 가진 모범 답 */
+  modelAnswer: string;
+  answer: string;
+  promptVersion: string;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -255,7 +303,7 @@ export interface AiUsageResponse {
   text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

@@ -169,8 +169,10 @@ export function segmentLine(en: string, uses: { learningItemId: string; usedAs: 
   for (const sp of spans) {
     const before = en.slice(pos, sp.s).trim();
     if (before) out.push({ kind: 'connector', text: before });
-    out.push({ kind: 'key', text: en.slice(sp.s, sp.e), learningItemId: sp.id });
-    pos = sp.e;
+    // 바로 뒤에 붙은 문장부호(. , ! ? 등)는 Chunk 조각에 붙인다 — 줄을 ' '로 이어 붙일 때 "earlier ." 처럼 띄지 않게
+    const tail = /^[.,!?;:…"'”’)]+/.exec(en.slice(sp.e))?.[0] ?? '';
+    out.push({ kind: 'key', text: en.slice(sp.s, sp.e + tail.length), learningItemId: sp.id });
+    pos = sp.e + tail.length;
   }
   const rest = en.slice(pos).trim();
   if (rest) out.push({ kind: 'connector', text: rest });

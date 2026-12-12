@@ -66,6 +66,17 @@ export function DialoguesPage() {
           </LinkButton>
         </Card>
       )}
+      {kind === 'combined' && (
+        <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4" data-testid="notes-cta-dialogues">
+          <div className="min-w-0">
+            <p className="font-bold">표현 모음으로 대화문 만들기</p>
+            <p className="text-sm text-muted">AI와 공부한 표현 목록을 붙여 넣으면 핵심 표현을 골라 대화문으로 만들어요.</p>
+          </div>
+          <LinkButton to="/extraction/notes" size="sm" variant="secondary">
+            붙여 넣기
+          </LinkButton>
+        </Card>
+      )}
 
       {rows.length === 0 ? (
         <Card>
@@ -92,6 +103,7 @@ export function DialoguesPage() {
                             <Badge>시작 전</Badge>
                           )}
                           {d.isSample && <Badge>샘플</Badge>}
+                          {d.origin === 'notes' && <Badge tone="info">표현 모음</Badge>}
                         </div>
                         <p className="mt-1.5 font-bold">{d.title}</p>
                       </div>

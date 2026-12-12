@@ -23,6 +23,7 @@ import { DraftReviewPage } from '@/pages/DraftReviewPage';
 import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
 import { ReviewGamePage } from '@/pages/ReviewGamePage';
+import { NotesDialoguePage } from './pages/NotesDialoguePage';
 import { ChatPage } from '@/pages/ChatPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
@@ -85,6 +86,7 @@ export default function App() {
             <Route path="more" element={<MorePage />} />
             <Route path="extraction" element={<ExtractionPage />} />
             <Route path="extraction/draft/:id" element={<DraftReviewPage />} />
+            <Route path="extraction/notes" element={<NotesDialoguePage />} />
             <Route path="days" element={<DaysPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>

@@ -23,6 +23,11 @@ import {
   type AiGameCheckRequest,
   CHAT_LIMITS,
   type AiChatRequest,
+  NOTESDLG_LIMITS,
+  SITU_LIMITS,
+  type AiNotesDialogueRequest,
+  type AiSituDialogueRequest,
+  type AiSituCheckRequest,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -39,14 +44,17 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - game: 오늘의 복습 게임 세션 재료 (한국어 상황 · 갈아끼우기 미션 3개 · 돌발 첫마디) — 가벼운 텍스트 모델
  * - gamecheck: 게임 답 채점 (미션 3개 한 번에 / 보스전 답) — 가벼운 텍스트 모델
  * - chat: 오늘의 수다 — 오늘 표현을 써 보는 짧은 영어 채팅의 친구 한마디 + 짧은 피드백 — 가벼운 텍스트 모델
+ * - notesdlg: 붙여 넣은 표현 모음 → 핵심 표현 + A/B 대화문 1개 — 가벼운 텍스트 모델
+ * - situdlg: 저장한 Chunk → 다른 상황의 짧은 A/B 대화 (그 Chunk 줄은 빈칸) — 가벼운 텍스트 모델
+ * - situcheck: 빈칸 줄에 쓴 답 → 빨간 펜 첨삭 — 가벼운 텍스트 모델
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck';
 /** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
-export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat'] as const;
-export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
 /** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
 export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
@@ -169,6 +177,29 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     if (!Number.isInteger(r.maxTurns) || (r.maxTurns as number) < 1 || (r.maxTurns as number) > L.maxTurns) return null;
     if (!Number.isInteger(r.turn) || (r.turn as number) < 1 || (r.turn as number) > (r.maxTurns as number)) return null;
     return { task: 'chat', chunks: r.chunks as string[], history, message: r.message, turn: r.turn as number, maxTurns: r.maxTurns as number, promptVersion: r.promptVersion } satisfies AiChatRequest;
+  }
+  if (r.task === 'notesdlg') {
+    const L = NOTESDLG_LIMITS;
+    if (!str(r.notes, L.maxChars, L.minChars) || !str(r.situationHint, 200, 0)) return null;
+    if (!Number.isInteger(r.lineCount) || (r.lineCount as number) < L.minLines || (r.lineCount as number) > L.maxLines) return null;
+    return { task: 'notesdlg', notes: r.notes, lineCount: r.lineCount as number, situationHint: r.situationHint, promptVersion: r.promptVersion } satisfies AiNotesDialogueRequest;
+  }
+  if (r.task === 'situdlg') {
+    const L = SITU_LIMITS;
+    if (!str(r.chunk, L.chunkChars) || !str(r.meaningKo, L.meaningChars, 0) || !str(r.sentence, L.sentenceChars, 0)) return null;
+    if (!Array.isArray(r.avoid) || r.avoid.length > L.maxAvoid || !r.avoid.every((x) => str(x, L.avoidChars))) return null;
+    return { task: 'situdlg', chunk: r.chunk, meaningKo: r.meaningKo, sentence: r.sentence, avoid: r.avoid as string[], promptVersion: r.promptVersion } satisfies AiSituDialogueRequest;
+  }
+  if (r.task === 'situcheck') {
+    const L = SITU_LIMITS;
+    if (!str(r.chunk, L.chunkChars) || !str(r.situationKo, L.meaningChars, 0) || !str(r.hintKo, L.meaningChars, 0) || !str(r.modelAnswer, L.lineChars) || !str(r.answer, L.answerChars, 2)) return null;
+    if (!Array.isArray(r.lines) || r.lines.length < 2 || r.lines.length > L.maxLines) return null;
+    const lines: AiSituCheckRequest['lines'] = [];
+    for (const l of r.lines as Record<string, unknown>[]) {
+      if (!l || (l.speaker !== 'A' && l.speaker !== 'B') || !str(l.en, L.lineChars)) return null;
+      lines.push({ speaker: l.speaker, en: l.en });
+    }
+    return { task: 'situcheck', chunk: r.chunk, situationKo: r.situationKo, lines, hintKo: r.hintKo, modelAnswer: r.modelAnswer, answer: r.answer, promptVersion: r.promptVersion } satisfies AiSituCheckRequest;
   }
   if (r.task === 'ask') {
     const L = ASK_LIMITS;
@@ -678,6 +709,123 @@ ${log || '(없음)'}
 - corrected: 학습자가 방금 한 말을 최소한으로 고친 문장 (고칠 곳이 없으면 빈 문자열)
 - tip_ko: 한국어 한 문장 — 잘한 점 또는 고칠 점 (어려운 문법 용어는 피함)
 - 학습자가 한국어로 말했으면 그 뜻을 영어로 어떻게 말하는지 corrected에 보여 주고 tip_ko에서 영어로 말해 보라고 격려합니다.`;
+}
+
+// ─────────────────────────────────────────────
+// notesdlg — 표현 모음 → 핵심 표현 + A/B 대화문
+// ─────────────────────────────────────────────
+
+export const NOTESDLG_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    situation: { type: 'string' },
+    chunks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { text: { type: 'string' }, meaningKo: { type: 'string' }, nuance: { type: 'string' }, example: { type: 'object', properties: { en: { type: 'string' }, ko: { type: 'string' } }, required: ['en', 'ko'] } },
+        required: ['text', 'meaningKo', 'nuance', 'example'],
+      },
+    },
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { speaker: { type: 'string', enum: ['A', 'B'] }, en: { type: 'string' }, ko: { type: 'string' }, chunks: { type: 'array', items: { type: 'object', properties: { text: { type: 'string' }, usedAs: { type: 'string' } }, required: ['text', 'usedAs'] } } },
+        required: ['speaker', 'en', 'ko', 'chunks'],
+      },
+    },
+    notes: { type: 'string' },
+  },
+  required: ['title', 'situation', 'chunks', 'lines', 'notes'],
+} as const;
+
+export function buildNotesDialoguePrompt(r: AiNotesDialogueRequest): string {
+  return `당신은 한국인 학습자를 위한 영어 회화 교재 작가입니다. 아래는 학습자가 AI와 공부하면서 모은 영어 표현 메모입니다(대화 기록·표현 목록·예문이 섞여 있을 수 있음).
+
+[학습자 메모]
+"""
+${r.notes}
+"""
+
+할 일:
+1) chunks: 메모에서 실제 회화에 바로 쓸 만한 핵심 표현(Chunk)을 3~8개 고릅니다.
+   - 메모에 있는 표현만 고릅니다. 새 표현을 지어내지 않습니다.
+   - text는 기본형(예: end up ~ing, I was planning to ~, a change of scenery). 한 단어짜리 흔한 단어는 빼고, 덩어리 표현을 우선합니다.
+   - meaningKo: 짧은 한국어 뜻 / nuance: 언제·어떤 느낌으로 쓰는지 한국어 1문장 / example: 대화문과 다른 상황의 짧은 예문(en, ko)
+2) lines: 고른 Chunk를 최대한 많이(가능하면 전부) 자연스럽게 녹인 A/B 대화문 1개, 약 ${r.lineCount}줄.
+   - ${r.situationHint.trim() ? `상황: ${r.situationHint.trim()}` : '메모의 내용과 어울리는 하나의 구체적인 일상 상황을 고릅니다.'}
+   - A와 B가 번갈아 말합니다. 한 줄은 1~2문장, 원어민 친구끼리 실제로 하는 말투. 어려운 단어는 피합니다.
+   - ko: 그 줄의 자연스러운 한국어 번역
+   - chunks: 그 줄에 들어간 Chunk. text는 위 chunks의 text 그대로, usedAs는 대사에 실제로 나온 글자 그대로(시제·인칭이 바뀐 형태 포함, 예: ended up going)
+3) title: 한국어 짧은 제목(20자 이내) / situation: 한국어 상황 설명 1~2문장 / notes: 한국어 한 문장 메모(어떤 표현을 어떻게 녹였는지)`;
+}
+
+// ─────────────────────────────────────────────
+// situdlg / situcheck — 다른 상황 대화문 완성 (빈칸 줄 영작 + 빨간 펜 첨삭)
+// ─────────────────────────────────────────────
+
+export const SITUDLG_SCHEMA = {
+  type: 'object',
+  properties: {
+    situationKo: { type: 'string' },
+    lines: { type: 'array', items: { type: 'object', properties: { speaker: { type: 'string', enum: ['A', 'B'] }, en: { type: 'string' }, ko: { type: 'string' } }, required: ['speaker', 'en', 'ko'] } },
+    blankIndex: { type: 'integer' },
+    hintKo: { type: 'string' },
+  },
+  required: ['situationKo', 'lines', 'blankIndex', 'hintKo'],
+} as const;
+
+export function buildSituDialoguePrompt(r: AiSituDialogueRequest): string {
+  return `당신은 한국인 학습자를 위한 영어 회화 튜터입니다. 학습자가 저장한 표현을 "전혀 다른 상황"에서도 꺼내 쓸 수 있게 짧은 연습 대화를 만듭니다.
+
+[연습할 표현] ${r.chunk}
+[뜻] ${r.meaningKo || '(없음)'}
+[처음 배운 문장] ${r.sentence || '(없음)'}
+${r.avoid.length ? `[전에 연습한 상황 — 다시 쓰지 말 것] ${r.avoid.join(' / ')}
+` : ''}
+규칙:
+- 처음 배운 문장과 주제·장소·관계가 전혀 다른 일상 상황 하나를 고릅니다 (예: 직장 동료, 가족, 여행, 쇼핑, 이사, 병원, 취미 모임 등).
+- lines: A/B가 번갈아 말하는 4~6줄. 한 줄은 1~2문장, 쉬운 일상 영어. ko는 자연스러운 한국어 번역.
+- 그중 딱 한 줄(blankIndex, 0부터 셈)에만 연습할 표현(또는 자연스러운 활용형)이 들어갑니다. 그 줄은 첫 줄이 아니어야 하고, 앞 줄을 보면 무슨 말을 해야 할지 알 수 있어야 합니다.
+- 다른 줄에는 연습할 표현을 쓰지 않습니다(정답을 미리 보여 주지 않음).
+- situationKo: 한국어 상황 설명 1문장
+- hintKo: 빈칸 줄에서 학습자가 할 말을 한국어로 (그 줄의 ko와 같은 뜻, 영어 단어는 넣지 않음)`;
+}
+
+export const SITUCHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    verdict: { type: 'string', enum: ['great', 'ok', 'wrong'] },
+    usedChunk: { type: 'boolean' },
+    corrected: { type: 'string' },
+    fixes: { type: 'array', items: { type: 'object', properties: { wrong: { type: 'string' }, right: { type: 'string' }, whyKo: { type: 'string' } }, required: ['wrong', 'right', 'whyKo'] } },
+    better: { type: 'string' },
+    commentKo: { type: 'string' },
+  },
+  required: ['verdict', 'usedChunk', 'corrected', 'fixes', 'better', 'commentKo'],
+} as const;
+
+export function buildSituCheckPrompt(r: AiSituCheckRequest): string {
+  const log = r.lines.map((l) => `${l.speaker}: ${l.en}`).join('\n');
+  return `당신은 한국인 학습자의 영작을 빨간 펜으로 첨삭하는 친절한 영어 튜터입니다.
+
+[상황] ${r.situationKo || '(없음)'}
+[대화 — ____ 자리에 학습자가 말할 차례]
+${log}
+[그 자리에서 할 말 (한국어)] ${r.hintKo || '(없음)'}
+[꼭 쓸 표현] ${r.chunk}
+[참고 모범 답] ${r.modelAnswer}
+[학습자 답] ${r.answer}
+
+규칙:
+- verdict: great = 꼭 쓸 표현을 알맞게 쓰고 원어민이 듣기에 자연스러움 / ok = 뜻은 통하지만 조금 어색하거나 표현을 빠뜨림 / wrong = 문법·뜻이 크게 틀림
+- usedChunk: 꼭 쓸 표현(또는 자연스러운 활용형)을 썼으면 true
+- corrected: 학습자 답을 "최소한으로" 고친 문장 (학습자의 단어와 뜻을 최대한 살림, 고칠 곳이 없으면 그대로)
+- fixes: 고친 곳마다 하나씩 — wrong은 학습자 답에 실제로 있는 글자 그대로(빠뜨린 것은 빈 문자열), right는 고친 글자, whyKo는 한국어 한 문장(어려운 문법 용어는 피함). 고칠 곳이 없으면 빈 배열
+- better: 같은 뜻을 원어민이 더 자연스럽게 말하는 문장 하나 (꼭 쓸 표현 포함)
+- commentKo: 한국어 1~2문장 — 잘한 점 먼저, 그다음 기억할 점`;
 }
 
 export function buildTextCreateBody(model: string, prompt: string, schema: unknown, sync = false) {
