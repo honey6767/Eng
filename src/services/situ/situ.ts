@@ -20,7 +20,24 @@ export function chunkOfItem(it: Pick<ReviewItem, 'coreChunk' | 'focus' | 'senten
 }
 
 /** Chunk를 (활용형 포함 대략) 썼는지 — 기본형 그대로이거나, 단어마다 앞부분이 이어서 나오면 씀 (end up → ended up) */
+/** 자주 쓰는 불규칙 동사 → 기본형 (시제를 바꿔 써도 표현을 쓴 것으로) */
+const IRREGULAR: Record<string, string> = Object.fromEntries(
+  (
+    'go:went,gone,goes,going|be:am,is,are,was,were,been,being|do:did,done,does,doing|have:had,has,having|get:got,gotten,gets,getting|make:made,makes,making|take:took,taken,takes,taking|come:came,comes,coming|see:saw,seen,sees,seeing|feel:felt|think:thought|buy:bought|say:said,says|tell:told|know:knew,known|leave:left|keep:kept|find:found|give:gave,given|run:ran,running|eat:ate,eaten|sleep:slept|spend:spent|meet:met|sit:sat,sitting|stand:stood|bring:brought|catch:caught|teach:taught|fall:fell,fallen|forget:forgot,forgotten|begin:began,begun|drink:drank,drunk|drive:drove,driven|write:wrote,written|ride:rode,ridden|wake:woke,woken|swim:swam,swum|pay:paid|lose:lost|hear:heard|hold:held|send:sent|lend:lent|build:built|win:won|put:puts,putting|set:sets,setting|cut:cuts,cutting|let:lets,letting|hit:hits,hitting|quit:quits,quitting|grab:grabbed|stop:stopped|plan:planned,planning|chill:chilled'
+  )
+    .split('|')
+    .flatMap((g) => {
+      const [base, forms] = g.split(':');
+      return forms.split(',').map((f) => [f, base] as const);
+    }),
+);
+const toBase = (text: string) => text.replace(/[A-Za-z]+/g, (w) => IRREGULAR[w.toLowerCase()] ?? w);
+
 export function usesChunk(answer: string, chunk: string): boolean {
+  return matchChunk(answer, chunk) || matchChunk(toBase(answer), toBase(chunk));
+}
+
+function matchChunk(answer: string, chunk: string): boolean {
   const words = loose(answer).split(/[^a-z']+/).filter(Boolean);
   for (const form of chunkForms(chunk)) {
     const parts = loose(form).replace(/~\S*/g, ' ').split(/[^a-z']+/).filter(Boolean);

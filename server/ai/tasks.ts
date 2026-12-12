@@ -28,6 +28,17 @@ import {
   type AiNotesDialogueRequest,
   type AiSituDialogueRequest,
   type AiSituCheckRequest,
+  DRILL_LIMITS,
+  DRILL_TENSES,
+  DRILL_FORMS,
+  DRILL_STRUCTURES,
+  DRILL_CONNECTORS,
+  DRILL_TENSE_LABEL,
+  DRILL_FORM_LABEL,
+  DRILL_STRUCTURE_LABEL,
+  type AiDrillSetRequest,
+  type AiDrillCheckRequest,
+  type DrillTurnSpec,
 } from '../../src/types/aiApi.ts';
 import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
 
@@ -47,14 +58,16 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * - notesdlg: 붙여 넣은 표현 모음 → 핵심 표현 + A/B 대화문 1개 — 가벼운 텍스트 모델
  * - situdlg: 저장한 Chunk → 다른 상황의 짧은 A/B 대화 (그 Chunk 줄은 빈칸) — 가벼운 텍스트 모델
  * - situcheck: 빈칸 줄에 쓴 답 → 빨간 펜 첨삭 — 가벼운 텍스트 모델
+ * - drillset: 학습 마무리 — 오늘 Chunk로 시제·문장 형태·연결고리 미션 대화 세트(3~4턴) 한 번에 — 가벼운 텍스트 모델
+ * - drillcheck: 학습 마무리 — 턴별 답을 한 번에 채점·교정 — 가벼운 텍스트 모델
  *
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck' | 'drillset' | 'drillcheck';
 /** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
-export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck'] as const;
-export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck', 'drillset', 'drillcheck'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
 /** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
 export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
@@ -200,6 +213,32 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
       lines.push({ speaker: l.speaker, en: l.en });
     }
     return { task: 'situcheck', chunk: r.chunk, situationKo: r.situationKo, lines, hintKo: r.hintKo, modelAnswer: r.modelAnswer, answer: r.answer, promptVersion: r.promptVersion } satisfies AiSituCheckRequest;
+  }
+  if (r.task === 'drillset' || r.task === 'drillcheck') {
+    const L = DRILL_LIMITS;
+    if (!Array.isArray(r.turns) || r.turns.length < L.minTurns || r.turns.length > L.maxTurns) return null;
+    const turns: (DrillTurnSpec & { friendEn?: string; hintKo?: string; answer?: string })[] = [];
+    for (const t of r.turns as Record<string, unknown>[]) {
+      const spec = drillSpec(t);
+      if (!spec) return null;
+      if (r.task === 'drillcheck') {
+        if (!str(t.friendEn, L.textChars, 0) || !str(t.hintKo, L.textChars, 0) || !str(t.answer, L.answerChars, 0)) return null;
+        turns.push({ ...spec, friendEn: t.friendEn, hintKo: t.hintKo, answer: t.answer });
+      } else turns.push(spec);
+    }
+    if (r.task === 'drillcheck') {
+      if (!Array.isArray(r.chunks) || r.chunks.length < L.minChunks || r.chunks.length > L.maxChunks || !r.chunks.every((c) => str(c, L.chunkChars))) return null;
+      if (!turns.some((t) => (t.answer ?? '').trim().length >= 2)) return null;
+      return { task: 'drillcheck', chunks: r.chunks as string[], turns: turns as AiDrillCheckRequest['turns'], promptVersion: r.promptVersion } satisfies AiDrillCheckRequest;
+    }
+    if (!Array.isArray(r.chunks) || r.chunks.length < L.minChunks || r.chunks.length > L.maxChunks) return null;
+    const chunks = [];
+    for (const c of r.chunks as Record<string, unknown>[]) {
+      if (!c || !str(c.text, L.chunkChars) || !str(c.meaningKo, L.meaningChars, 0)) return null;
+      chunks.push({ text: c.text, meaningKo: c.meaningKo });
+    }
+    if (!Array.isArray(r.context) || r.context.length > L.maxContext || !r.context.every((x) => str(x, L.contextChars))) return null;
+    return { task: 'drillset', chunks, context: r.context as string[], turns, promptVersion: r.promptVersion } satisfies AiDrillSetRequest;
   }
   if (r.task === 'ask') {
     const L = ASK_LIMITS;
@@ -826,6 +865,115 @@ ${log}
 - fixes: 고친 곳마다 하나씩 — wrong은 학습자 답에 실제로 있는 글자 그대로(빠뜨린 것은 빈 문자열), right는 고친 글자, whyKo는 한국어 한 문장(어려운 문법 용어는 피함). 고칠 곳이 없으면 빈 배열
 - better: 같은 뜻을 원어민이 더 자연스럽게 말하는 문장 하나 (꼭 쓸 표현 포함)
 - commentKo: 한국어 1~2문장 — 잘한 점 먼저, 그다음 기억할 점`;
+}
+
+// ─────────────────────────────────────────────
+// drillset / drillcheck — 학습 마무리: 청크 변형 & 연결고리 대화 훈련
+// ─────────────────────────────────────────────
+
+const oneOf = <T extends string>(v: unknown, list: readonly T[]): v is T => typeof v === 'string' && (list as readonly string[]).includes(v);
+
+/** 턴 미션 검사 — answer는 평서문·부정문, ask는 의문문, connect는 문장 조합 + 연결고리 */
+function drillSpec(t: Record<string, unknown>): DrillTurnSpec | null {
+  if (!t || !str(t.chunk, DRILL_LIMITS.chunkChars)) return null;
+  if (t.role === 'answer' || t.role === 'ask') {
+    if (!oneOf(t.tense, DRILL_TENSES) || !oneOf(t.form, DRILL_FORMS)) return null;
+    const question = t.form === 'yesno' || t.form === 'wh';
+    if ((t.role === 'ask') !== question) return null;
+    return { role: t.role, chunk: t.chunk, tense: t.tense, form: t.form };
+  }
+  if (t.role === 'connect') {
+    if (!oneOf(t.structure, DRILL_STRUCTURES) || !oneOf(t.connector, DRILL_CONNECTORS)) return null;
+    return { role: 'connect', chunk: t.chunk, structure: t.structure, connector: t.connector };
+  }
+  return null;
+}
+
+const connectorText = (c: string) => c.split('/').map((x) => `"${x}"`).join(' or ');
+
+/** 턴 미션을 지시문용 한 줄로 */
+export function drillMissionLine(t: DrillTurnSpec): string {
+  if (t.role === 'connect') return `CONNECT — the learner answers in ONE sentence: ${DRILL_STRUCTURE_LABEL[t.structure!].en}, joined with ${connectorText(t.connector!)}, using "${t.chunk}"`;
+  const what = `${DRILL_TENSE_LABEL[t.tense!].en}, ${DRILL_FORM_LABEL[t.form!].en}, using "${t.chunk}"`;
+  return t.role === 'ask' ? `ASK — the learner asks the friend a question: ${what}` : `ANSWER — the learner answers the friend: ${what}`;
+}
+
+export const DRILLSET_SCHEMA = {
+  type: 'object',
+  properties: {
+    topicKo: { type: 'string' },
+    turns: {
+      type: 'array',
+      items: { type: 'object', properties: { friendEn: { type: 'string' }, friendKo: { type: 'string' }, hintKo: { type: 'string' }, modelEn: { type: 'string' } }, required: ['friendEn', 'friendKo', 'hintKo', 'modelEn'] },
+    },
+  },
+  required: ['topicKo', 'turns'],
+} as const;
+
+export function buildDrillSetPrompt(r: AiDrillSetRequest): string {
+  const chunks = r.chunks.map((c) => `- ${c.text}${c.meaningKo ? ` (${c.meaningKo})` : ''}`).join('\n');
+  const missions = r.turns.map((t, i) => `${i + 1}. ${drillMissionLine(t)}`).join('\n');
+  return `당신은 한국인 영어 학습자와 짧게 수다를 떠는 원어민 친구이자 튜터입니다. 학습자가 오늘 외운 핵심 표현(Chunk)을 시제·문장 형태를 바꾸고 문장을 길게 이어 가며 써 보는 마무리 훈련 대화를 만듭니다.
+
+[오늘의 핵심 표현]
+${chunks}
+[오늘 외운 대화문 속 문장]
+${r.context.length ? r.context.join('\n') : '(없음)'}
+
+[턴별 미션 — 순서와 개수를 그대로 지킵니다]
+${missions}
+
+규칙 (turns는 위 미션과 같은 순서로 정확히 ${r.turns.length}개):
+- 전체가 하나의 자연스러운 일상 대화로 이어집니다 (오늘 대화문과 비슷한 주제지만 똑같은 문장은 피함). topicKo: 대화 주제 한국어 한 줄.
+- friendEn: 그 턴에서 친구가 먼저 하는 말 (영어 1~2문장, 쉬운 일상 표현). 핵심 표현을 친구가 먼저 쓰지 않습니다(정답을 보여 주지 않음).
+  · ANSWER 턴: 학습자가 미션의 시제·형태로 자연스럽게 대답할 수밖에 없는 질문 (예: 과거 부정문 미션이면 "Did you go to the gym yesterday?")
+  · ASK 턴: 학습자가 친구에게 질문하고 싶어지도록 친구가 자기 이야기를 짧게 꺼냄 (예: "I'm thinking of trying a new class next week.")
+  · CONNECT 턴: 학습자가 두 문장을 이어 한 문장으로 답하기 좋은 질문
+- friendKo: friendEn의 자연스러운 한국어 뜻
+- hintKo: 학습자가 할 말을 한국어로 (미션의 시제·형태·연결고리가 드러나게, 영어 단어는 넣지 않음. 예: "오늘 필라테스 가려고 해, 왜냐하면 주말에는 운동을 안 하거든")
+- modelEn: hintKo를 미션 조건대로 영어로 말한 모범 답 (그 턴의 핵심 표현 포함, CONNECT는 연결고리 포함 한 문장)`;
+}
+
+export const DRILLCHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    results: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          usedChunk: { type: 'boolean' },
+          missionOk: { type: 'boolean' },
+          natural: { type: 'string', enum: ['great', 'ok', 'awkward'] },
+          corrected: { type: 'string' },
+          native: { type: 'string' },
+          noteKo: { type: 'string' },
+        },
+        required: ['usedChunk', 'missionOk', 'natural', 'corrected', 'native', 'noteKo'],
+      },
+    },
+    summaryKo: { type: 'string' },
+  },
+  required: ['results', 'summaryKo'],
+} as const;
+
+export function buildDrillCheckPrompt(r: AiDrillCheckRequest): string {
+  const list = r.turns
+    .map((t, i) => `${i + 1}. 미션: ${drillMissionLine(t)}\n   친구: ${t.friendEn || '(없음)'}\n   한국어 힌트: ${t.hintKo || '(없음)'}\n   학습자 답: ${t.answer.trim() || '(비워 둠)'}`)
+    .join('\n');
+  return `당신은 한국인 학습자의 영작을 짧고 친절하게 채점·교정하는 영어 튜터입니다. 학습자가 오늘 외운 핵심 표현으로 시제·문장 형태를 바꾸고 연결고리로 문장을 이어 대답했습니다.
+
+[오늘의 핵심 표현] ${r.chunks.join(' / ')}
+${list}
+
+규칙: results는 턴 순서대로 정확히 ${r.turns.length}개
+- usedChunk: 그 턴의 핵심 표현(또는 시제·인칭에 맞게 바꾼 형태)을 썼으면 true. 비워 둔 답은 false
+- missionOk: 미션 조건(시제·문장 형태, CONNECT는 문장 조합 구조와 연결고리)을 지켰으면 true. 사소한 문장부호·대소문자는 무시
+- natural: great = 원어민처럼 자연스러움 / ok = 뜻은 통하지만 조금 어색 / awkward = 어색하거나 틀림 (비워 둔 답은 awkward)
+- corrected: 학습자 답을 최소한으로 고친 문장 (뜻과 단어를 최대한 살림, 고칠 곳이 없으면 그대로, 비워 뒀으면 모범 답)
+- native: 같은 뜻을 원어민이 실제로 말할 법한 자연스러운 문장 (미션 조건과 핵심 표현 포함)
+- noteKo: 한국어 한 문장 — 잘한 점 또는 고칠 점 (어려운 문법 용어는 피함)
+- summaryKo: 오늘 훈련 전체에 대한 한국어 1~2문장 격려와 기억할 점`;
 }
 
 export function buildTextCreateBody(model: string, prompt: string, schema: unknown, sync = false) {

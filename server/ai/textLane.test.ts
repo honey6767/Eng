@@ -3,7 +3,7 @@ import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHan
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
 import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
-import { buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { buildDrillSetPrompt, buildDrillCheckPrompt, buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
 import { createBodyFor } from './gemini.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -132,6 +132,76 @@ describe('표현 모음 → 대화문 · 다른 상황 대화문 작업 검사',
     const body = createBodyFor('gemini-4-hydrogen', c!) as { background: boolean; response_format: { schema: { required: string[] } } };
     expect(body.background).toBe(false);
     expect(body.response_format.schema.required).toEqual(['verdict', 'usedChunk', 'corrected', 'fixes', 'better', 'commentKo']);
+  });
+});
+
+describe('학습 마무리 훈련 (청크 변형 & 연결고리) 작업 검사', () => {
+  const turns = [
+    { role: 'answer', chunk: 'go to Pilates', tense: 'past', form: 'negative' },
+    { role: 'ask', chunk: 'end up ~ing', tense: 'future', form: 'wh' },
+    { role: 'answer', chunk: 'go to Pilates', tense: 'modal', form: 'statement' },
+    { role: 'connect', chunk: 'go to Pilates', structure: 'S+N', connector: 'because' },
+  ];
+  const set = (p: Record<string, unknown> = {}) => ({ task: 'drillset', chunks: [{ text: 'go to Pilates', meaningKo: '필라테스 가다' }, { text: 'end up ~ing', meaningKo: '' }], context: ["I'm going to Pilates after work. — 퇴근하고 필라테스 가."], turns, promptVersion: 'dr1', ...p });
+  const check = (p: Record<string, unknown> = {}) => ({
+    task: 'drillcheck', chunks: ['go to Pilates', 'end up ~ing'], promptVersion: 'dr1',
+    turns: turns.map((t, i) => ({ ...t, friendEn: `Friend ${i}`, hintKo: `힌트 ${i}`, answer: ["I didn't go to Pilates.", 'What will you end up doing?', '', "I'm going to Pilates because I don't work out on weekends."][i] })),
+    ...p,
+  });
+
+  it('drillset 검사: Chunk 1~2개 · 턴 3~4개 · 미션 조합 · 가벼운 모델 · 바로 받기', () => {
+    const r = validateTaskRequest(set());
+    expect(r).toMatchObject({ task: 'drillset' });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(set({ chunks: [] }))).toBeNull();
+    expect(validateTaskRequest(set({ chunks: Array(3).fill({ text: 'x', meaningKo: '' }) }))).toBeNull();
+    expect(validateTaskRequest(set({ turns: turns.slice(0, 2) }))).toBeNull();
+    expect(validateTaskRequest(set({ turns: [...turns, turns[0]] }))).toBeNull();
+    // 질문하기 턴은 의문문만, 대답 턴은 의문문 불가, 연결고리 턴은 구조·연결고리 필수
+    expect(validateTaskRequest(set({ turns: [turns[0], { ...turns[1], form: 'statement' }, turns[2], turns[3]] }))).toBeNull();
+    expect(validateTaskRequest(set({ turns: [{ ...turns[0], form: 'wh' }, turns[1], turns[2], turns[3]] }))).toBeNull();
+    expect(validateTaskRequest(set({ turns: [turns[0], turns[1], turns[2], { ...turns[3], connector: 'so' }] }))).toBeNull();
+    expect(validateTaskRequest(set({ turns: [turns[0], turns[1], { ...turns[2], tense: 'perfect' }, turns[3]] }))).toBeNull();
+    const p = buildDrillSetPrompt(r as never);
+    expect(p).toContain('ANSWER — the learner answers the friend: past tense, negative statement');
+    expect(p).toContain('ASK — the learner asks the friend a question');
+    expect(p).toContain('"because"');
+    expect(p).toContain('정확히 4개');
+    expect(p).toContain('퇴근하고 필라테스 가.');
+    const body = createBodyFor('gemini-4-hydrogen', r!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['topicKo', 'turns']);
+  });
+
+  it('drillcheck 검사: 답이 하나라도 있어야 · 턴마다 친구 말·힌트·답 · 한 번에 채점', () => {
+    const c = validateTaskRequest(check());
+    expect(c).toMatchObject({ task: 'drillcheck', chunks: ['go to Pilates', 'end up ~ing'] });
+    expect(isTextLaneTask(c!)).toBe(true);
+    expect(validateTaskRequest(check({ turns: check().turns.map((t) => ({ ...t, answer: ' ' })) }))).toBeNull();
+    expect(validateTaskRequest(check({ turns: check().turns.map((t, i) => (i === 0 ? { ...t, answer: 'x'.repeat(401) } : t)) }))).toBeNull();
+    expect(validateTaskRequest(check({ chunks: [] }))).toBeNull();
+    const p = buildDrillCheckPrompt(c as never);
+    expect(p).toContain("학습자 답: I didn't go to Pilates.");
+    expect(p).toContain('학습자 답: (비워 둠)');
+    expect(p).toContain('정확히 4개');
+    const body = createBodyFor('gemini-4-hydrogen', c!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['results', 'summaryKo']);
+  });
+
+  it('가짜 Gemini: 세트·채점이 턴 수만큼 · [한도]면 429', async () => {
+    const store = memoryLedgerStore();
+    const g = createMockGemini();
+    const run = (k: string, b: unknown) => handleAiExtract({ idempotencyKey: k, body: b }, { store, gemini: g, caps: { ...caps, dailyTextRequests: 9 }, now: () => T });
+    const a = await run(KEY(71), set());
+    expect(a.body).toMatchObject({ ok: true, state: 'succeeded' });
+    expect(JSON.parse((a.body as { resultText: string }).resultText).turns).toHaveLength(4);
+    const b = await run(KEY(72), check());
+    const graded = JSON.parse((b.body as { resultText: string }).resultText);
+    expect(graded.results).toHaveLength(4);
+    expect(graded.results[3].missionOk).toBe(true);
+    const limit = await run(KEY(73), set({ chunks: [{ text: 'go [한도]', meaningKo: '' }] }));
+    expect(limit.status).toBe(429);
   });
 });
 

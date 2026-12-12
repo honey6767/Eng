@@ -280,6 +280,66 @@ export interface AiSituCheckRequest {
   promptVersion: string;
 }
 
+/**
+ * 학습 마무리: 청크 변형 & 연결고리 대화 훈련 — 미션 세트 1회 생성(drillset) + 끝나고 한 번에 채점(drillcheck), 가벼운 텍스트 모델
+ * 미션 태그(시제·문장 형태·연결고리)는 앱이 정하고, AI는 그 태그에 맞는 친구 대사·한국어 힌트·모범 답을 쓴다.
+ */
+export const AI_DRILL_PROMPT_VERSION = 'dr1';
+export const DRILL_TENSES = ['present', 'past', 'future', 'modal'] as const;
+export const DRILL_FORMS = ['statement', 'negative', 'yesno', 'wh'] as const;
+export const DRILL_STRUCTURES = ['S+S', 'S+N', 'Q+S'] as const;
+export const DRILL_CONNECTORS = ['if', 'when', 'before/after', 'although/even though', 'because'] as const;
+export type DrillTense = (typeof DRILL_TENSES)[number];
+export type DrillForm = (typeof DRILL_FORMS)[number];
+export type DrillStructure = (typeof DRILL_STRUCTURES)[number];
+export type DrillConnector = (typeof DRILL_CONNECTORS)[number];
+export const DRILL_LIMITS = { minChunks: 1, maxChunks: 2, chunkChars: 120, meaningChars: 200, maxContext: 6, contextChars: 400, minTurns: 3, maxTurns: 4, textChars: 400, answerChars: 400 } as const;
+
+/** 화면·지시문에서 쓰는 이름 (한국어 · 영어 설명) */
+export const DRILL_TENSE_LABEL: Record<DrillTense, { ko: string; en: string }> = {
+  present: { ko: '현재', en: 'present tense' },
+  past: { ko: '과거', en: 'past tense' },
+  future: { ko: '미래', en: 'future (will / be going to)' },
+  modal: { ko: '조동사', en: 'with a modal or similar (can, should, want to, have to, might)' },
+};
+export const DRILL_FORM_LABEL: Record<DrillForm, { ko: string; en: string }> = {
+  statement: { ko: '평서문', en: 'affirmative statement' },
+  negative: { ko: '부정문', en: 'negative statement' },
+  yesno: { ko: '일반 의문문', en: 'yes/no question' },
+  wh: { ko: '육하원칙 의문문', en: 'Wh- question (where, when, why, who, what, how)' },
+};
+export const DRILL_STRUCTURE_LABEL: Record<DrillStructure, { ko: string; en: string }> = {
+  'S+S': { ko: '평서문 + 연결고리 + 평서문', en: 'statement + connector + statement' },
+  'S+N': { ko: '평서문 + 연결고리 + 부정문', en: 'statement + connector + negative statement' },
+  'Q+S': { ko: '의문문 + 연결고리 + 평서문', en: 'question + connector + statement (the whole sentence is a question)' },
+};
+
+/** 한 턴의 미션 — answer: 친구 질문에 대답 · ask: 내가 친구에게 질문 · connect: 두 문장을 연결고리로 이어 한 문장으로 */
+export interface DrillTurnSpec {
+  role: 'answer' | 'ask' | 'connect';
+  chunk: string;
+  tense?: DrillTense;
+  form?: DrillForm;
+  structure?: DrillStructure;
+  connector?: DrillConnector;
+}
+
+export interface AiDrillSetRequest {
+  task: 'drillset';
+  chunks: { text: string; meaningKo: string }[];
+  /** 오늘 외운 대화문 속 그 Chunk가 든 줄 (en — ko) */
+  context: string[];
+  turns: DrillTurnSpec[];
+  promptVersion: string;
+}
+
+export interface AiDrillCheckRequest {
+  task: 'drillcheck';
+  chunks: string[];
+  turns: (DrillTurnSpec & { friendEn: string; hintKo: string; answer: string })[];
+  promptVersion: string;
+}
+
 export const PHRASES_LIMITS = { minLines: 2, maxLines: 24, lineChars: 300, maxExclude: 15, excludeChars: 120 } as const;
 
 /** 읽기 전용 사용량 조회 (Gemini를 부르지 않음) */
@@ -303,7 +363,7 @@ export interface AiUsageResponse {
   text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

@@ -35,7 +35,7 @@ import { mergeRecords } from './merge';
 
 export const SYNC_STATE_DB_NAME = 'my-english-study-sync';
 /** appMeta 중 동기화하는 키 — 나머지(자동 생성 대기열·요청 기록·스키마 정보)는 기기마다 따로 */
-export const SYNCED_META_KEYS = new Set(['studyQueue', 'dayExclusions', 'dayReviewConfirmed', 'mistakeBox', 'reviewBookmarks', 'bookmarkExamples', 'sentenceQuestions', 'reviewItems', 'chatSessions', 'situPractices']);
+export const SYNCED_META_KEYS = new Set(['studyQueue', 'dayExclusions', 'dayReviewConfirmed', 'mistakeBox', 'reviewBookmarks', 'bookmarkExamples', 'sentenceQuestions', 'reviewItems', 'chatSessions', 'situPractices', 'drillSessions']);
 /** 한 번에 이보다 많이(그리고 30% 넘게) 지워지면 보내기 전에 묻는다 */
 export const MASS_DELETE_MIN = 20;
 export const MASS_DELETE_RATIO = 0.3;

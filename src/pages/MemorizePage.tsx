@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { contentStore, mistakeStore, repos } from '@/repositories';
+import { finishedToday } from '@/services/drill';
 import { syncMistakeLines } from '@/services/bookmarks';
 import type { MistakeItem } from '@/repositories/mistakeStore';
 import { lineTargets, targetAt, targetKey, toMistakeInput, wholeLineTarget, type MarkTarget } from '@/services/mistakes/practice';
@@ -41,6 +42,8 @@ export function MemorizePage() {
     const study = await contentStore.readDialogueStudy(id);
     return study ? { ...study, review: (await repos.reviewStates.get('dialogue', id)) ?? null } : study;
   }, [id]);
+  /** 오늘 이 대화문으로 마무리 훈련(청크 변형 대화)을 끝냈는지 */
+  const drillDone = useLiveData(() => finishedToday('dialogue', id), [id]);
   const [step, setStep] = useState<MemorizeStep | null>(null);
   const [levels, setLevels] = useState<Record<3 | 4, number>>(DEFAULT_BLANK_LEVELS);
   const [firstLetter, setFirstLetter] = useState(true);
@@ -371,6 +374,25 @@ export function MemorizePage() {
           </Button>
         </div>
       </Card>
+
+      {(progress?.highestCompletedStep ?? 0) >= 5 && (
+        <Card className="flex flex-wrap items-center gap-3 border-key-ink/40 bg-key/30 p-4" data-testid="drill-cta">
+          <div className="min-w-0 flex-1">
+            <p className="font-extrabold">
+              🎯 핵심 청크로 실전 변형 마무리하기
+              {drillDone && (
+                <Badge tone="ok" className="ml-2">
+                  <span data-testid="drill-done-badge">오늘 완료</span>
+                </Badge>
+              )}
+            </p>
+            <p className="text-sm text-muted">오늘의 핵심 표현 1~2개로 친구와 4턴 대화 — 시제·문장 형태를 바꿔 말하고, 연결고리로 두 문장을 이어요.</p>
+          </div>
+          <LinkButton to={`/drill?dialogue=${encodeURIComponent(dialogue.id)}`} data-testid="drill-open">
+            {drillDone ? '한 번 더' : '마무리 훈련'}
+          </LinkButton>
+        </Card>
+      )}
 
       {(progress?.highestCompletedStep ?? 0) >= 5 ? (
         <Card className="flex flex-wrap items-center gap-3 border-brand/40 bg-brand-soft/50 p-4" data-testid="finish-practice">

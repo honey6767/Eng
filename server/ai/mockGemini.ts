@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest, AiDrillSetRequest, AiDrillCheckRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -272,6 +272,35 @@ export function mockSituCheck(r: AiSituCheckRequest) {
   return { verdict: used ? (lower ? 'ok' : 'great') : 'wrong', usedChunk: used, corrected, fixes, better: r.modelAnswer, commentKo: used ? '표현을 상황에 맞게 잘 썼어요.' : `'${r.chunk}'을 넣어 말해 보세요.` };
 }
 
+/** 가짜 마무리 훈련 미션 — 턴마다 친구 말·힌트·모범 답 (태그를 그대로 보여 줌) */
+export function mockDrillSet(r: AiDrillSetRequest) {
+  return {
+    topicKo: '[가짜] 퇴근 후 계획 이야기',
+    turns: r.turns.map((t, i) => {
+      const c = cleanChunk(t.chunk);
+      const conn = (t.connector ?? '').split('/')[0];
+      if (t.role === 'connect') return { friendEn: `[친구] So what's your plan for tonight? (${i + 1})`, friendKo: '그래서 오늘 밤 계획은 뭐야?', hintKo: `[${t.structure} + ${t.connector}] 힌트 ${i + 1}`, modelEn: `I'll ${c} ${conn} I don't have time on weekends.` };
+      if (t.role === 'ask') return { friendEn: `[친구] I'm thinking of trying something new. (${i + 1})`, friendKo: '뭔가 새로운 걸 해 볼까 해.', hintKo: `[${t.tense} · ${t.form}] 친구에게 물어보기 ${i + 1}`, modelEn: `${t.form === 'wh' ? 'When' : 'Do'} you ${c}?` };
+      return { friendEn: `[친구] How was your day? (${i + 1})`, friendKo: '오늘 어땠어?', hintKo: `[${t.tense} · ${t.form}] 대답하기 ${i + 1}`, modelEn: `I ${t.form === 'negative' ? "didn't " : ''}${c}.` };
+    }),
+  };
+}
+
+/** 가짜 마무리 채점 — 표현 첫 단어가 있으면 씀 · 질문 턴은 ?, 연결 턴은 연결고리 */
+export function mockDrillCheck(r: AiDrillCheckRequest) {
+  return {
+    results: r.turns.map((t) => {
+      const a = t.answer.trim();
+      const low = a.toLowerCase();
+      const used = !!a && low.includes(firstWord(t.chunk));
+      const mission = t.role === 'ask' ? a.endsWith('?') : t.role === 'connect' ? (t.connector ?? '').split('/').some((w) => new RegExp(`\\b${w.trim()}\\b`).test(low)) : !!a;
+      const fixed = a ? a[0].toUpperCase() + a.slice(1) : `[모범] ${t.chunk}`;
+      return { usedChunk: used, missionOk: mission, natural: used && mission ? 'great' : a ? 'ok' : 'awkward', corrected: fixed, native: `[원어민] ${fixed}`, noteKo: used ? '표현을 잘 살렸어요.' : `'${t.chunk}'를 넣어 보세요.` };
+    }),
+    summaryKo: '[가짜] 오늘 표현을 여러 형태로 잘 바꿔 썼어요!',
+  };
+}
+
 export function mockGameCheck(r: AiGameCheckRequest) {
   if (r.mode === 'slot') {
     const w = firstWord(r.chunk);
@@ -368,6 +397,14 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
         const out = input.task === 'notesdlg' ? mockNotesDialogue(input) : input.task === 'situdlg' ? mockSituDialogue(input) : mockSituCheck(input);
         return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 500, outputTokens: 400, videoTokens: null } };
+      }
+      if (input.task === 'drillset' || input.task === 'drillcheck') {
+        // '[한도]'가 든 표현(세트)·답(채점)이면 429 (앱 기본 미션·앱 확인으로 이어 가는지 확인용)
+        createCalls.push(input.task);
+        const probe = input.task === 'drillset' ? input.chunks.map((c) => c.text).join(' ') : input.turns.map((t) => t.answer).join(' ');
+        if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        const out = input.task === 'drillset' ? mockDrillSet(input) : mockDrillCheck(input);
+        return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 600, outputTokens: 500, videoTokens: null } };
       }
       if (input.task === 'phrases') {
         // '[실패]'가 든 줄이 있으면 처리 후 실패 (실패 기록 확인용)
