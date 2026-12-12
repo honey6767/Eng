@@ -115,7 +115,7 @@ export function ReviewPage() {
 
       <section data-testid="review-items">
         <SectionTitle action={<span className="text-sm text-muted">{items.length}개</span>}>내 문장 보관함</SectionTitle>
-        <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요.</p>
+        <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요. ‘🎬 다른 상황에서 써 보기’로 표현을 새 상황의 빈 줄에 직접 써 보고 빨간 펜 첨삭을 받을 수 있어요.</p>
         {noExamples.length > 0 && <ExamplesMaker count={noExamples.length} />}
         <ReviewItemList items={items} />
       </section>

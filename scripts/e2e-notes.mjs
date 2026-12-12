@@ -157,6 +157,49 @@ try {
   check('복습 보관함: 새 대화문 문장 2개 · 핵심 표현 표시', (await page.getByTestId('ri-card').count()) === 2 && cores.length === 2, cores.join(' | '));
   check('복습 게임 시작 가능', !(await page.getByTestId('review-game-start').isDisabled().catch(() => false)));
 
+  // ── 3. 다른 상황 대화문 완성 ──
+  const card = page.getByTestId('ri-card').first();
+  const core0 = await card.getByTestId('ri-core').innerText();
+  await card.getByTestId('ri-situ').tap();
+  await page.getByTestId('situ-page').waitFor();
+  check('복습 카드 → 다른 상황 대화문 화면 · 연습할 표현 표시', (await page.getByTestId('situ-chunk').innerText()) === core0, core0);
+  await page.getByTestId('situ-make').tap();
+  await page.getByTestId('situ-dialogue').waitFor({ timeout: 15000 });
+  const hint = await page.getByTestId('situ-hint').innerText();
+  const others = (await page.getByTestId('situ-line').allInnerTexts()).join(' ');
+  check('새 상황 A/B 대화 · 빈 줄은 한국어 힌트만 (모범 답 숨김)', (await page.getByTestId('situ-line').count()) >= 3 && hint.includes('💬') && !/[A-Za-z]{3,}/.test(hint.split('\n')[0]) && (await page.getByTestId('situ-model').count()) === 0, hint.split('\n')[0]);
+  check('새 상황 설명 (처음 문장과 다른 상황)', (await page.getByTestId('situ-situation').innerText()).includes('이삿날'));
+  check('다른 줄에는 연습할 표현이 없음', !others.toLowerCase().includes(core0.toLowerCase().split(' ')[0] + ' ' + (core0.toLowerCase().split(' ')[1] ?? '')));
+  check('답 입력칸 맞춤법 검사 꺼짐', (await page.getByTestId('situ-input').evaluate((el) => el.spellcheck)) === false);
+  await page.screenshot({ path: `${SHOTS}/situ-01-blank.png` });
+  const ans = `${core0.toLowerCase().replace(/\s*~.*$/, '')} this weekend was busy`;
+  await page.getByTestId('situ-input').fill(ans);
+  await page.getByTestId('situ-check').tap();
+  await page.getByTestId('situ-result').waitFor({ timeout: 15000 });
+  const res = page.getByTestId('situ-result');
+  check('빨간 펜: 틀린 곳 긋고 고친 글자 (AI 첨삭)', (await res.getAttribute('data-ai')) === '1' && (await page.getByTestId('pen-wrong').count()) >= 1 && (await page.getByTestId('pen-fix').count()) >= 1, await page.getByTestId('situ-pen').innerText());
+  check('고친 이유 · 표현 사용 · 더 자연스러운 표현 · 모범 답 공개', (await page.getByTestId('situ-fixes').innerText()).includes('대문자') && (await res.innerText()).includes('✓ 표현을 썼어요') && (await page.getByTestId('situ-better').count()) === 1 && (await page.getByTestId('situ-model').count()) === 1);
+  check('복습 기록 반영 안내', (await res.innerText()).includes('복습 기록에 반영했어요'));
+  await page.screenshot({ path: `${SHOTS}/situ-02-redpen.png` });
+  check('AI 요청: 새 상황 1 · 첨삭 1 (가벼운 모델)', aiTasks.filter((t) => t === 'situdlg').length === 1 && aiTasks.filter((t) => t === 'situcheck').length === 1, aiTasks.join(','));
+
+  // 다른 상황 하나 더 → 전에 한 상황을 피하라고 알려 줌 (가짜 Gemini는 '상황 2')
+  await page.getByTestId('situ-next').tap();
+  await page.waitForFunction(() => document.querySelector('[data-testid="situ-situation"]')?.textContent?.includes('상황 2'), null, { timeout: 15000 });
+  check('다른 상황 하나 더: 지난 상황을 피해서 새 대화 · 빈 줄 다시 비움', (await page.getByTestId('situ-hint').count()) === 1 && (await page.getByTestId('situ-result').count()) === 0);
+  check('지난 연습 기록 1개', (await page.getByTestId('situ-history').innerText()).includes('지난 연습 1개'));
+
+  // AI 첨삭을 못 받으면: 앱이 표현 사용만 확인 + 모범 답 (복습 기록 없음)
+  await page.getByTestId('situ-input').fill(`[한도] ${ans}`);
+  await page.getByTestId('situ-check').tap();
+  await page.getByTestId('situ-result').waitFor({ timeout: 15000 });
+  check('AI 한도: 앱 확인 + 모범 답 · 안내', (await page.getByTestId('situ-result').getAttribute('data-ai')) === '0' && (await page.getByTestId('situ-error').innerText()).includes('AI 첨삭을 받지 못했어요') && (await page.getByTestId('situ-result').innerText()).includes('복습 기록은 남기지 않았어요'));
+  await page.screenshot({ path: `${SHOTS}/situ-03-fallback.png` });
+  await page.reload();
+  await page.getByTestId('situ-page').waitFor();
+  await page.getByTestId('situ-history').click();
+  check('새로고침해도 연습 기록 그대로', (await page.getByTestId('situ-history').innerText()).includes('지난 연습 2개'));
+
   // 한도 초과면 만들지 않음 (앱이 지어낸 대화문으로 대신하지 않음)
   await page.goto(`${BASE}/extraction/notes`);
   await page.getByTestId('notes-input').fill('- [한도] test expression (테스트)\n- another one (또 하나)');

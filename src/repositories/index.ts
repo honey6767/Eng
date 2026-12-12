@@ -8,6 +8,7 @@ import { createBookmarkStore } from './bookmarkStore';
 import { createQuestionStore } from './questionStore';
 import { createReviewItemStore } from './reviewItemStore';
 import { createChatStore } from './chatStore';
+import { createSituStore } from './situStore';
 import type { Repositories } from './types';
 
 /**
@@ -42,4 +43,5 @@ export const reviewItemStore = createReviewItemStore(db);
 
 /** 오늘의 수다 기록 (appMeta 'chatSessions' — 스키마 변경 없음) */
 export const chatStore = createChatStore(db);
+export const situStore = createSituStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

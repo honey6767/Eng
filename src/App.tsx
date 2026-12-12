@@ -24,6 +24,7 @@ import { DaysPage } from '@/pages/DaysPage';
 import { AccessGate } from '@/components/access/AccessGate';
 import { ReviewGamePage } from '@/pages/ReviewGamePage';
 import { NotesDialoguePage } from './pages/NotesDialoguePage';
+import { SituPracticePage } from './pages/SituPracticePage';
 import { ChatPage } from '@/pages/ChatPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { useEffect } from 'react';
@@ -79,6 +80,7 @@ export default function App() {
             <Route path="mistakes" element={<Navigate to="/review?filter=wrong" replace />} />
             <Route path="bookmarks" element={<Navigate to="/review?filter=bookmark" replace />} />
             <Route path="review/game" element={<ReviewGamePage />} />
+            <Route path="review/situ/:itemId" element={<SituPracticePage />} />
             <Route path="chat" element={<ChatPage />} />
             <Route path="practice" element={<PracticePage />} />
             <Route path="settings" element={<SettingsPage />} />

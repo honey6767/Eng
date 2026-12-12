@@ -12,7 +12,7 @@ import { useToast } from '@/hooks/useToast';
 import { useConfirm } from '@/hooks/useConfirm';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
-import { Button } from '@/components/ui/Button';
+import { Button, LinkButton } from '@/components/ui/Button';
 import { EmptyState } from '@/components/ui/EmptyState';
 
 /**
@@ -229,6 +229,9 @@ function ReviewItemCard({ item: x, due, notes, confused }: { item: ReviewItem; d
           {x.masteryLevel !== MASTERY_MAX && ` · 다음 복습 ${reviewDateLabel(x.nextReviewDate)}`}
         </p>
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
+          <LinkButton to={`/review/situ/${encodeURIComponent(x.id)}`} size="sm" variant="soft" data-testid="ri-situ">
+            🎬 다른 상황에서 써 보기
+          </LinkButton>
           <Button size="sm" variant={x.isBookmarked ? 'soft' : 'secondary'} disabled={busy} onClick={() => void toggleBookmark()} aria-pressed={x.isBookmarked} data-testid="ri-bookmark">
             {x.isBookmarked ? '📌 북마크 해제' : '📌 북마크'}
           </Button>
