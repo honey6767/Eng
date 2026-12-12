@@ -105,6 +105,8 @@ export function AskPanel({ selected, onClear }: { selected: AskContext | null; o
             ))}
           </div>
           <textarea
+                    spellCheck={false}
+                    autoCorrect="off"
             ref={inputRef}
             value={question}
             onChange={(e) => setQuestion(e.target.value.slice(0, ASK_LIMITS.questionChars))}

@@ -162,6 +162,8 @@ export function ChatPage() {
                     {aiOff ? ' · 이번 수다는 AI 없이' : ''}
                   </p>
                   <textarea
+                    spellCheck={false}
+                    autoCorrect="off"
                     value={text}
                     onChange={(e) => setText(e.target.value)}
                     rows={2}

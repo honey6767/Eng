@@ -1,3 +1,4 @@
+import { TapText } from '@/components/ui/TapText';
 import type { DialogueLine, KeySentence } from '@/types/models';
 import { CATEGORY_LABEL, lineText, type UsefulModel, type UsefulView } from '@/services/phrases/usefulPhrases';
 
@@ -65,21 +66,20 @@ export function DialogueView({
                   </p>
                 )}
                 {showEnglish && (
-                  <p className="en text-[16.5px] leading-relaxed text-ink" data-bm-en={line.segments.map((s) => s.text).join(' ')}>
+                  <p className="en text-[16.5px] leading-relaxed text-ink" data-bm-en={line.segments.map((s) => s.text).join(' ')} spellCheck={false}>
                     {pieces.map((pc, i) => {
                       if (!pc.kind || !highlightKeys) return <span key={i}>{pc.text}</span>;
                       if (pc.kind === 'useful')
                         return (
-                          <button
+                          <TapText
                             key={i}
-                            type="button"
-                            onClick={() => onOpen?.(openRef === `${pc.ref}:${line.id}` ? null : `${pc.ref}:${line.id}`)}
-                            className="rounded bg-info-soft px-0.5 text-left text-ink underline decoration-info/50 decoration-dotted underline-offset-4 [box-decoration-break:clone]"
+                            onTap={() => onOpen?.(openRef === `${pc.ref}:${line.id}` ? null : `${pc.ref}:${line.id}`)}
+                            className="rounded bg-info-soft px-0.5 text-ink [box-decoration-break:clone]"
                             title="✨ 유용한 회화 표현 — 눌러서 뜻 보기"
-                            data-testid="useful-mark"
+                            testId="useful-mark"
                           >
                             {pc.text}
-                          </button>
+                          </TapText>
                         );
                       const n = pc.kind === 'sentence' && pc.ref ? orderById.get(pc.ref) : undefined;
                       return (

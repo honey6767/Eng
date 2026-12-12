@@ -22,6 +22,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button, LinkButton } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
+import { TapText } from '@/components/ui/TapText';
 import { NotFoundPage } from './NotFoundPage';
 
 /**
@@ -263,7 +264,7 @@ export function MemorizePage() {
                       (영어 보기)
                     </button>
                   ) : (
-                    <p className="en text-[16.5px] leading-relaxed text-ink" data-testid="memorize-line" data-bm-en={en}>
+                    <p className="en text-[16.5px] leading-relaxed text-ink" data-testid="memorize-line" data-bm-en={en} spellCheck={false}>
                       {tokensOf(en).map((t, i) => {
                         if (!t.word) return <span key={i}>{t.text}</span>;
                         const isChunk = ranks[t.index] === 1;
@@ -272,34 +273,32 @@ export function MemorizePage() {
                         const hidden = step !== 5 && blanks.has(t.index) && !revealAll && !revealed.has(key);
                         if (hidden)
                           return (
-                            <button
+                            <TapText
                               key={i}
-                              type="button"
-                              onClick={() => setRevealed(new Set([...revealed, key]))}
-                              data-testid="blank"
+                              onTap={() => setRevealed(new Set([...revealed, key]))}
+                              testId="blank"
                               className={`mx-px inline-block rounded border-b-2 px-0.5 text-left align-baseline ${isChunk ? 'border-key-ink bg-key/60' : isExtra ? 'border-info bg-info-soft' : 'border-line-strong bg-canvas'}`}
                               style={{ minWidth: `${Math.max(2, t.text.length) * 0.62}em` }}
-                              aria-label="빈칸 — 눌러서 정답 보기"
+                              ariaLabel="빈칸 — 눌러서 정답 보기"
                             >
                               <span className="text-subtle">{firstLetter ? t.text[0] : ''}</span>
-                            </button>
+                            </TapText>
                           );
                         if (canMark && blanks.has(t.index)) {
                           const w = wpos[t.index];
                           const target = targetAt(targetsByLine.get(line.id) ?? [], en, w.start, w.end);
                           const marked = marks.has(targetKey(target)) || marks.has(targetKey(wholeLineTarget(line)));
                           return (
-                            <button
+                            <TapText
                               key={i}
-                              type="button"
-                              onClick={() => void toggleMark(line.id, target)}
-                              data-testid={marked ? 'marked-word' : 'markable-word'}
-                              aria-pressed={marked}
-                              aria-label={marked ? `${target.text} — 틀림 표시 취소` : `${target.text} — 틀렸으면 눌러서 표시`}
-                              className={`rounded px-px text-left align-baseline font-semibold ${marked ? 'bg-danger-soft text-danger underline decoration-wavy decoration-danger/70' : 'text-brand hover:bg-brand-soft'}`}
+                              onTap={() => void toggleMark(line.id, target)}
+                              testId={marked ? 'marked-word' : 'markable-word'}
+                              ariaPressed={marked}
+                              title={marked ? `${target.text} — 틀림 표시 취소` : `${target.text} — 틀렸으면 눌러서 표시`}
+                              className={`rounded px-px align-baseline font-semibold ${marked ? 'bg-danger-soft text-danger ring-1 ring-inset ring-danger/40' : 'text-brand hover:bg-brand-soft'}`}
                             >
                               {t.text}
-                            </button>
+                            </TapText>
                           );
                         }
                         return (
