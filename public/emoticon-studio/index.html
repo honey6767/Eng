@@ -1,0 +1,1729 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>이모티콘 제작 도우미</title>
+<!-- ZIP 묶음 다운로드용 라이브러리 (실패 시 다운로드 시점에 다른 CDN으로 재시도) -->
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+<style>
+  /* ===== 기본 색상·간격 변수 ===== */
+  :root{
+    --bg:#f6f7fb; --card:#ffffff; --line:#e6e8f0; --line2:#d6d9e4;
+    --text:#1d2130; --muted:#6b7285; --soft:#f1f3f9;
+    --primary:#5b5bd6; --primary-d:#4646b8; --primary-soft:#ececfd;
+    --pass:#16a34a; --pass-soft:#e7f7ed; --warn:#d97706; --warn-soft:#fdf3e3;
+    --fail:#dc2626; --fail-soft:#fdeaea; --idle:#9aa1b3;
+    --st0:#b8bdcb; --st1:#f0a43a; --st2:#5b5bd6; --st3:#16a34a;
+    --radius:14px; --shadow:0 1px 2px rgba(20,24,40,.04),0 4px 16px rgba(20,24,40,.05);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.5 "Pretendard","Apple SD Gothic Neo","Malgun Gothic",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+    -webkit-font-smoothing:antialiased}
+  button,input,select{font:inherit;color:inherit}
+  h1,h2,h3{margin:0}
+  h3{font-size:15px;margin-bottom:10px}
+  .muted{color:var(--muted)} .small{font-size:12px}
+  .row{display:flex;align-items:center} .between{justify-content:space-between} .center{justify-content:center}
+  .wrap{flex-wrap:wrap} .gap{gap:8px} .col{display:flex;flex-direction:column} .mt{margin-top:12px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:18px}
+
+  /* ===== 버튼·입력 ===== */
+  .btn{border:1px solid var(--line2);background:#fff;border-radius:10px;padding:8px 14px;cursor:pointer;
+    transition:background .15s,border-color .15s,transform .05s;white-space:nowrap}
+  .btn:hover{background:var(--soft)} .btn:active{transform:translateY(1px)}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff;font-weight:600}
+  .btn.primary:hover{background:var(--primary-d)}
+  .btn.ghost{background:transparent}
+  .btn.danger{color:var(--fail);border-color:#f2c9c9}
+  .btn.danger:hover{background:var(--fail-soft)}
+  .btn.sm{padding:5px 10px;font-size:12px;border-radius:8px}
+  .btn.block{width:100%;margin-top:8px}
+  input[type=text],input[type=number],select{border:1px solid var(--line2);background:#fff;border-radius:9px;padding:7px 10px;outline:none;min-width:0}
+  input[type=text]:focus,input[type=number]:focus,select:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+  input[type=range]{width:100%;accent-color:var(--primary)}
+  input[type=checkbox]{accent-color:var(--primary);width:16px;height:16px}
+  .field{display:flex;flex-direction:column;gap:4px;margin:10px 0 4px}
+  .field>span{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+  .field>span b{color:var(--text)}
+  .check{display:flex;align-items:center;gap:8px;margin:8px 0;cursor:pointer}
+  .hint{margin:4px 0 8px;color:var(--muted);font-size:12px}
+  .hint.warn{color:#8a5a12;background:var(--warn-soft);padding:8px 10px;border-radius:9px}
+
+  /* 세그먼트 스위치 */
+  .seg{display:inline-flex;background:var(--soft);border:1px solid var(--line);border-radius:11px;padding:3px;gap:2px}
+  .seg button{border:0;background:transparent;padding:6px 14px;border-radius:8px;cursor:pointer;color:var(--muted)}
+  .seg button.on{background:#fff;color:var(--text);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+
+  /* 토글 스위치 */
+  .switch{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none}
+  .switch input{display:none}
+  .switch .knob{width:36px;height:20px;border-radius:20px;background:var(--line2);position:relative;transition:background .2s;flex:none}
+  .switch .knob::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 2px rgba(0,0,0,.2)}
+  .switch input:checked+.knob{background:var(--primary)}
+  .switch input:checked+.knob::after{left:18px}
+
+  /* ===== 헤더·탭 ===== */
+  .app-header{max-width:1320px;margin:0 auto;padding:22px 24px 8px;display:flex;justify-content:space-between;align-items:center;gap:20px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{width:44px;height:44px;border-radius:13px;background:var(--primary);color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
+  .brand h1{font-size:19px}
+  .brand p{margin:0;color:var(--muted);font-size:13px}
+  .storage{min-width:260px}
+  .storage-label{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted)}
+  .storage-label b{color:var(--text)}
+  .meter{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:5px}
+  .meter>div{height:100%;width:0;background:var(--primary);transition:width .3s}
+  .meter.hi>div{background:var(--warn)} .meter.full>div{background:var(--fail)}
+  .storage-note{font-size:12px;color:var(--warn);margin-top:3px;min-height:0}
+  .tabs{max-width:1320px;margin:0 auto;padding:8px 24px 0;display:flex;gap:6px;border-bottom:1px solid var(--line);overflow-x:auto}
+  .tab{border:0;background:transparent;padding:11px 16px;cursor:pointer;color:var(--muted);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+  .tab:hover{color:var(--text)}
+  .tab.active{color:var(--primary);border-bottom-color:var(--primary)}
+  main{max-width:1320px;margin:0 auto;padding:20px 24px 60px}
+  .panel{display:none} .panel.active{display:block}
+
+  /* ===== 탭 1: 기획 보드 ===== */
+  .board-head{margin-bottom:16px}
+  .stats{display:grid;grid-template-columns:1.2fr 1fr;gap:28px;margin-top:18px}
+  .stack-bar{display:flex;height:12px;border-radius:12px;overflow:hidden;background:var(--line);margin:8px 0}
+  .stack-bar>div{height:100%;transition:width .3s}
+  .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:middle}
+  .tag-dist{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+  .tag-row{display:grid;grid-template-columns:78px 1fr 28px;gap:10px;align-items:center;font-size:12px}
+  .tag-row .bar{height:8px;border-radius:8px;background:var(--line);overflow:hidden}
+  .tag-row .bar>div{height:100%;border-radius:8px}
+  .tag-row b{text-align:right}
+  #progressPct{font-size:20px}
+  .slot-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:14px}
+  .slot-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:12px;display:flex;flex-direction:column;gap:8px;
+    box-shadow:var(--shadow);border-top:4px solid var(--st0);transition:box-shadow .15s,border-color .15s}
+  .slot-card.s1{border-top-color:var(--st1)} .slot-card.s2{border-top-color:var(--st2)} .slot-card.s3{border-top-color:var(--st3)}
+  .slot-card.current{box-shadow:0 0 0 2px var(--primary),var(--shadow)}
+  .slot-card.dragover{box-shadow:0 0 0 2px var(--warn)}
+  .slot-top{display:flex;gap:6px;align-items:center}
+  .slot-top select{flex:1;padding:4px 6px;font-size:12px}
+  .num{font-weight:700;font-variant-numeric:tabular-nums;background:var(--soft);border-radius:7px;padding:2px 7px;font-size:13px}
+  .num.big{font-size:20px;padding:6px 10px;border-radius:10px}
+  .thumb{aspect-ratio:1/1;border-radius:10px;border:1px dashed var(--line2);display:grid;place-items:center;cursor:pointer;overflow:hidden;position:relative;color:var(--muted);font-size:12px;text-align:center}
+  .thumb img{width:100%;height:100%;object-fit:contain}
+  .thumb .tag-img{position:absolute;left:6px;bottom:6px;background:rgba(255,255,255,.9);border-radius:6px;padding:1px 6px;font-size:11px;color:var(--text)}
+  .thumb:hover{border-color:var(--primary)}
+  .slot-card input.text{width:100%}
+  .slot-card.quick input.text{border-color:#c9c9f4}
+  .slot-actions{display:flex;gap:6px}
+  .slot-actions .btn{flex:1;padding:5px 6px;font-size:12px}
+  select.status-sel{font-weight:600}
+  .bg-checker,.checker{background-color:#fff;background-image:conic-gradient(#e3e6ee 25%,#fff 0 50%,#e3e6ee 0 75%,#fff 0);background-size:16px 16px}
+  .hidden-note{margin-top:14px;font-size:12px;color:var(--muted)}
+
+  /* ===== 탭 2: 스튜디오 ===== */
+  .studio{display:grid;grid-template-columns:1fr 330px;gap:16px;align-items:start}
+  .studio-side{display:flex;flex-direction:column;gap:12px}
+  .studio-side .card{padding:16px}
+  .toolbar{margin-bottom:12px;gap:10px}
+  .stage{position:relative;border-radius:12px;border:1px solid var(--line);min-height:420px;max-height:68vh;overflow:auto;display:grid;place-items:center;padding:16px}
+  .stage.bg-white{background:#fff}
+  .stage.bg-dark{background:#222222}
+  .stage canvas{display:block;max-width:100%;max-height:calc(68vh - 34px);image-rendering:auto}
+  .stage.zoom canvas{max-width:none;max-height:none}
+  .stage.picking canvas{cursor:crosshair}
+  .stage .empty{text-align:center;color:var(--muted);padding:30px}
+  .stage.bg-dark .empty{color:#c8cbd6}
+  .empty-icon{font-size:34px;margin-bottom:6px}
+  .drop-hint{position:absolute;inset:8px;border:2px dashed var(--primary);border-radius:10px;background:rgba(91,91,214,.08);display:none;place-items:center;font-weight:600;color:var(--primary)}
+  .stage.dragover .drop-hint{display:grid}
+  .stage-info{margin-top:10px;font-size:12px;gap:10px;flex-wrap:wrap}
+  .slot-head{display:flex;gap:12px;align-items:center}
+  .st-text{font-weight:600;word-break:break-all}
+  .swatch{width:22px;height:22px;border-radius:6px;border:1px solid var(--line2);flex:none}
+  .strip{margin-top:16px;padding:14px 16px}
+  .strip-list{display:flex;gap:8px;overflow-x:auto;padding:10px 2px 4px}
+  .strip-item{flex:none;width:64px;cursor:pointer;text-align:center;font-size:11px;color:var(--muted)}
+  .strip-item .sthumb{width:64px;height:64px;border-radius:10px;border:1px solid var(--line);overflow:hidden;display:grid;place-items:center;position:relative}
+  .strip-item img{width:100%;height:100%;object-fit:contain}
+  .strip-item .sdot{position:absolute;right:4px;top:4px;width:8px;height:8px;border-radius:50%}
+  .strip-item.on .sthumb{box-shadow:0 0 0 2px var(--primary)}
+  .strip-item.on{color:var(--primary);font-weight:700}
+  .notice{font-size:12px;padding:8px 10px;border-radius:9px;background:var(--warn-soft);color:#8a5a12;margin-top:8px}
+
+  /* ===== 탭 3: 변환·검수 ===== */
+  .review-top{display:grid;grid-template-columns:1.1fr 1fr .9fr;gap:16px;margin-bottom:16px;align-items:start}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:4px 12px}
+  .grid2 .full{grid-column:1/-1}
+  .summary{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+  .sum-box{border-radius:11px;padding:10px;text-align:center;background:var(--soft)}
+  .sum-box b{display:block;font-size:22px}
+  .sum-box.pass{background:var(--pass-soft);color:var(--pass)}
+  .sum-box.warn{background:var(--warn-soft);color:var(--warn)}
+  .sum-box.fail{background:var(--fail-soft);color:var(--fail)}
+  .badge{display:inline-block;font-size:11px;font-weight:700;border-radius:20px;padding:2px 8px;white-space:nowrap}
+  .badge.pass{background:var(--pass-soft);color:var(--pass)}
+  .badge.warn{background:var(--warn-soft);color:var(--warn)}
+  .badge.fail{background:var(--fail-soft);color:var(--fail)}
+  .badge.idle{background:var(--soft);color:var(--idle)}
+  .sel-bar{margin-bottom:14px;padding:12px 16px}
+  .review-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+  .rv-card{background:#fff;border:1px solid var(--line);border-radius:var(--radius);padding:12px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:8px}
+  .rv-card.selected{border-color:#b9b9f0}
+  .rv-card.flash{animation:flash 1.2s ease}
+  @keyframes flash{0%,60%{box-shadow:0 0 0 3px var(--primary)}100%{box-shadow:var(--shadow)}}
+  .rv-head{display:flex;align-items:center;gap:8px;cursor:pointer}
+  .rv-text{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+  .rv-thumb{aspect-ratio:1/1;border-radius:10px;border:1px solid var(--line);display:grid;place-items:center;overflow:hidden;color:var(--muted);font-size:12px}
+  .rv-thumb img{max-width:100%;max-height:100%;object-fit:contain;outline:1px dashed rgba(91,91,214,.35)}
+  .rv-checks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:5px;font-size:12px}
+  .rv-checks li{display:grid;grid-template-columns:48px 1fr;gap:8px;align-items:start}
+  .rv-checks .lbl{font-weight:600}
+  .rv-checks .msg{color:var(--muted)}
+  .rv-actions{display:flex;gap:6px}
+  .rv-actions .btn{flex:1}
+  .progress-line{height:6px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:10px;display:none}
+  .progress-line.on{display:block}
+  .progress-line>div{height:100%;background:var(--primary);width:0;transition:width .2s}
+
+  /* ===== 토스트 ===== */
+  #toasts{position:fixed;right:20px;bottom:20px;display:flex;flex-direction:column;gap:8px;z-index:100;max-width:380px}
+  .toast{background:#1f2333;color:#fff;padding:11px 14px;border-radius:11px;box-shadow:0 8px 24px rgba(0,0,0,.18);font-size:13px;animation:tin .2s ease}
+  .toast.success{background:#14532d} .toast.warn{background:#7c4a03} .toast.error{background:#7f1d1d}
+  @keyframes tin{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+
+  @media (max-width:1100px){
+    .review-top{grid-template-columns:1fr 1fr}
+    .summary-card{grid-column:1/-1}
+  }
+  @media (max-width:900px){
+    .studio{grid-template-columns:1fr}
+    .stats{grid-template-columns:1fr}
+    .review-top{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+
+<header class="app-header">
+  <div class="brand">
+    <div class="logo">EMO</div>
+    <div>
+      <h1>이모티콘 제작 도우미</h1>
+      <p>기획 → 배경 투명·흰 테두리 → 사이즈 변환·검수를 한 화면에서</p>
+    </div>
+  </div>
+  <div class="storage">
+    <div class="storage-label"><span>브라우저 저장 공간 (약 5MB 기준)</span><b id="storageText">0.00MB</b></div>
+    <div class="meter" id="storageMeter"><div id="storageBar"></div></div>
+    <div class="storage-note" id="storageNote"></div>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab active" data-tab="1" role="tab">1. 기획 보드 (24/32칸)</button>
+  <button class="tab" data-tab="2" role="tab">2. 배경 투명 · 흰 테두리</button>
+  <button class="tab" data-tab="3" role="tab">3. 사이즈 변환 · 통과 검수</button>
+</nav>
+
+<main>
+  <!-- ================= 탭 1: 기획 보드 ================= -->
+  <section class="panel active" id="tab1">
+    <div class="card board-head">
+      <div class="row between wrap gap">
+        <div class="row gap wrap">
+          <div class="seg" id="modeSeg">
+            <button data-mode="24">24칸</button>
+            <button data-mode="32">32칸</button>
+          </div>
+          <label class="switch" title="문구 칸에서 Enter를 누르면 다음 칸 문구로 이동해요">
+            <input type="checkbox" id="quickToggle"><span class="knob"></span>
+            <span>빠른 문구 입력 <span class="muted small">(Enter → 다음 칸)</span></span>
+          </label>
+        </div>
+        <div class="row gap wrap">
+          <button class="btn" id="bulkUploadBtn">이미지 일괄 불러오기</button>
+          <button class="btn" id="exportJsonBtn">JSON 백업</button>
+          <button class="btn" id="importJsonBtn">JSON 복원</button>
+          <button class="btn ghost danger" id="resetBtn">전체 초기화</button>
+        </div>
+      </div>
+      <div class="stats">
+        <div>
+          <div class="row between"><span class="muted">전체 완성률 <span class="small">(미착수 0 · 러프 ⅓ · 가공완료 ⅔ · 최종검수 1)</span></span><b id="progressPct">0%</b></div>
+          <div class="stack-bar" id="stackBar"></div>
+          <div class="legend" id="statusLegend"></div>
+        </div>
+        <div>
+          <div class="muted">상황/감정 태그 분포</div>
+          <div class="tag-dist" id="tagDist"></div>
+        </div>
+      </div>
+    </div>
+    <div class="slot-grid" id="slotGrid"></div>
+    <p class="hidden-note" id="hiddenNote"></p>
+  </section>
+
+  <!-- ================= 탭 2: 배경 투명 · 흰 테두리 ================= -->
+  <section class="panel" id="tab2">
+    <div class="studio">
+      <div class="card">
+        <div class="toolbar row between wrap">
+          <div class="seg" id="bgSeg">
+            <button data-bg="white">흰색 배경</button>
+            <button data-bg="dark">어두운 회색 배경</button>
+            <button data-bg="checker">체크무늬 투명 배경</button>
+          </div>
+          <div class="row gap">
+            <select id="zoomSel" title="미리보기 배율">
+              <option value="fit">화면 맞춤</option>
+              <option value="1">100%</option>
+              <option value="2">200%</option>
+            </select>
+            <button class="btn" id="compareBtn" title="누르고 있는 동안 원본을 보여줘요">원본 비교 (누르고 있기)</button>
+          </div>
+        </div>
+        <div class="stage bg-checker" id="stage">
+          <canvas id="previewCanvas" width="1" height="1"></canvas>
+          <div class="empty" id="stageEmpty">
+            <div class="empty-icon">⇪</div>
+            <p><b>이미지를 여기에 끌어다 놓거나</b><br>파일을 선택해 현재 슬롯에 불러오세요 (PNG · WEBP · JPG)</p>
+            <div class="row gap center wrap">
+              <button class="btn primary" id="pickFileBtn2">파일 선택</button>
+              <button class="btn" id="sampleBtn">샘플 캐릭터로 체험하기</button>
+            </div>
+          </div>
+          <div class="drop-hint">여기에 놓으면 현재 슬롯에 불러와요 (여러 장이면 다음 칸까지 차례로)</div>
+        </div>
+        <div class="stage-info row between">
+          <span id="imgInfo" class="muted"></span>
+          <span id="modeHint" class="muted"></span>
+        </div>
+      </div>
+
+      <aside class="studio-side">
+        <div class="card">
+          <div class="slot-head">
+            <span class="num big" id="stNum">01</span>
+            <div style="min-width:0">
+              <div class="st-text" id="stText"></div>
+              <div class="muted small" id="stMeta"></div>
+            </div>
+          </div>
+          <div class="row gap wrap mt">
+            <button class="btn" id="pickFileBtn">이미지 불러오기</button>
+            <button class="btn ghost danger" id="clearSlotImgBtn">슬롯 이미지 비우기</button>
+          </div>
+          <div class="notice" id="procSourceNotice" style="display:none">원본이 없어 저장된 가공본을 불러왔어요. 테두리를 또 적용하면 두 겹이 될 수 있어요.</div>
+        </div>
+
+        <div class="card">
+          <h3>배경 투명화</h3>
+          <label class="field"><span>알파 임계값 <b id="alphaVal">0</b></span>
+            <input type="range" id="alphaTh" min="0" max="100" step="1"></label>
+          <p class="hint">이 값보다 옅은 반투명 노이즈·찌꺼기를 완전 투명으로 정리해요.</p>
+
+          <label class="switch" style="margin-top:6px">
+            <input type="checkbox" id="removeToggle"><span class="knob"></span>
+            <span><b>클릭 배경 제거 모드</b></span>
+          </label>
+          <label class="field"><span>허용 오차 (Tolerance) <b id="tolVal">20</b></span>
+            <input type="range" id="tol" min="0" max="100" step="1"></label>
+          <label class="check small"><input type="checkbox" id="contiguous"> 클릭한 곳과 이어진 영역만 제거 (끄면 같은 색 전체)</label>
+          <p class="hint">미리보기를 클릭하면 그 픽셀 색을 기준으로 배경을 지워요. 클릭 후 슬라이더를 움직이면 마지막 클릭에 바로 반영돼요.</p>
+          <div class="row gap">
+            <span class="swatch checker" id="pickSwatch" title="마지막으로 찍은 색"></span>
+            <span class="muted small" id="opsInfo">클릭 제거 0회</span>
+          </div>
+          <div class="row gap mt">
+            <button class="btn sm" id="undoOpBtn">마지막 클릭 취소</button>
+            <button class="btn sm" id="resetOpsBtn">클릭 제거 모두 초기화</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>흰 테두리 (#FFFFFF)</h3>
+          <label class="field"><span>테두리 두께 <b id="strokeVal">0px</b></span>
+            <input type="range" id="stroke" min="0" max="24" step="1"></label>
+          <label class="field"><span>테두리 부드러움 (Feather) <b id="featherVal">0px</b></span>
+            <input type="range" id="feather" min="0" max="12" step="1"></label>
+          <p class="hint">투명도 마스크에 정확한 거리 변환(EDT)을 적용해 바깥으로 둥글게 확장해요. 그림자 번짐 방식이 아니라 계단 현상과 뭉개짐이 적어요.</p>
+        </div>
+
+        <div class="card">
+          <button class="btn primary block" style="margin-top:0" id="saveProcBtn">현재 슬롯에 가공본 저장</button>
+          <button class="btn block" id="downloadProcBtn">가공된 PNG 바로 다운로드</button>
+          <label class="check small"><input type="checkbox" id="autoNext"> 저장 후 다음 슬롯으로 자동 이동</label>
+        </div>
+      </aside>
+    </div>
+
+    <div class="card strip">
+      <div class="row between wrap gap">
+        <b>슬롯 스트립</b>
+        <span class="muted small">클릭해서 빠르게 이동 · 입력칸 밖에서 ← / → 키로도 이동</span>
+      </div>
+      <div class="strip-list" id="strip"></div>
+    </div>
+  </section>
+
+  <!-- ================= 탭 3: 사이즈 변환 · 통과 검수 ================= -->
+  <section class="panel" id="tab3">
+    <div class="review-top">
+      <div class="card">
+        <h3>플랫폼 프리셋</h3>
+        <select id="presetSel" style="width:100%"></select>
+        <div class="grid2">
+          <label class="field full"><span>프리셋 이름</span><input type="text" id="pName"></label>
+          <label class="field"><span>가로 (px)</span><input type="number" id="pW" min="16" max="4096" step="1"></label>
+          <label class="field"><span>세로 (px)</span><input type="number" id="pH" min="16" max="4096" step="1"></label>
+          <label class="field"><span>최대 파일 용량 (KB)</span><input type="number" id="pKB" min="1" max="20480" step="1"></label>
+          <label class="field"><span>최소 권장 여백 (%)</span><input type="number" id="pMargin" min="0" max="40" step="0.5"></label>
+        </div>
+        <div class="row gap wrap mt">
+          <button class="btn sm" id="presetDupBtn">새 프리셋으로 복제</button>
+          <button class="btn sm danger" id="presetDelBtn">이 프리셋 삭제</button>
+          <button class="btn sm ghost" id="presetResetBtn">기본 프리셋 복원</button>
+        </div>
+        <p class="hint warn mt">※ 프리셋 수치는 <b>예시</b>예요. 실제 제출 기준은 수시로 바뀔 수 있으니 각 플랫폼의 최신 가이드를 확인하고 값을 고쳐 쓰세요. 수정 내용은 자동 저장돼요.</p>
+      </div>
+
+      <div class="card">
+        <h3>변환 옵션</h3>
+        <label class="check"><input type="checkbox" id="optTrim"> 투명 여백 자동 트림 후 중앙 정렬</label>
+        <label class="check"><input type="checkbox" id="optMargin"> 권장 여백만큼 안쪽에 맞춰 배치</label>
+        <label class="check"><input type="checkbox" id="optPreferProc"> 가공본 우선 사용 (없으면 원본)</label>
+        <label class="field"><span>파일명 접두어 (선택)</span><input type="text" id="optPrefix" placeholder="예: emo_ → emo_01.png"></label>
+
+        <h3 class="mt">수동 확인 체크리스트</h3>
+        <label class="check"><input type="checkbox" data-check="typo"> 문구 오탈자·가독성 확인</label>
+        <label class="check"><input type="checkbox" data-check="dup"> 표정/동작 중복 여부 확인</label>
+        <label class="check"><input type="checkbox" data-check="copyright"> 저작권·플랫폼 규정 최종 확인</label>
+        <button class="btn block" id="markFinalBtn">자동 ‘통과’ 슬롯을 최종검수로 표시</button>
+      </div>
+
+      <div class="card summary-card">
+        <h3>검수 요약 <span class="muted small" id="summaryScope"></span></h3>
+        <div class="summary" id="reviewSummary"></div>
+        <button class="btn primary block" style="margin-top:0" id="convertSelBtn">선택 슬롯 변환·검수 실행</button>
+        <button class="btn block" id="zipSelBtn">선택 슬롯 ZIP 다운로드</button>
+        <button class="btn block" id="zipDoneBtn">가공완료 전체 ZIP 다운로드</button>
+        <div class="progress-line" id="progLine"><div></div></div>
+        <div class="muted small" id="convProgress" style="margin-top:6px"></div>
+      </div>
+    </div>
+
+    <div class="card sel-bar row between wrap gap">
+      <div class="row gap wrap">
+        <button class="btn sm" id="selAllBtn">이미지 있는 칸 전체 선택</button>
+        <button class="btn sm" id="selDoneBtn">가공완료·최종검수만 선택</button>
+        <button class="btn sm" id="selNoneBtn">선택 해제</button>
+      </div>
+      <span class="muted" id="selCount"></span>
+    </div>
+    <div class="review-grid" id="reviewGrid"></div>
+  </section>
+</main>
+
+<div id="toasts"></div>
+<input type="file" id="fileInput" accept="image/png,image/webp,image/jpeg" multiple hidden>
+<input type="file" id="jsonInput" accept="application/json,.json" hidden>
+
+<script>
+'use strict';
+
+/* =====================================================================
+ * 1. 상수와 공용 도우미
+ * ===================================================================== */
+const LS_META = 'emoStudio.meta.v1';
+const LS_PREFIX = 'emoStudio.';
+const LS_IMG = (i, k) => `emoStudio.img.${i}.${k}`;   // k: 'o'(원본) / 'p'(가공본)
+const MAX_SLOTS = 32;
+const MAX_DIM = 1024;                    // 보관용 이미지 최대 변 길이
+const STORAGE_LIMIT = 5 * 1024 * 1024;   // 대부분 브라우저 localStorage 한도(약 5MB, 문자 수 기준 추정)
+const TAGS = ['인사/응원', '일상/공감', '감정표현', '리액션', '기타'];
+const TAG_COLORS = ['#5b5bd6', '#0ea5a4', '#f0a43a', '#e1557a', '#9aa1b3'];
+const STATUSES = ['미착수', '러프', '가공완료', '최종검수'];
+const STATUS_COLORS = ['#b8bdcb', '#f0a43a', '#5b5bd6', '#16a34a'];
+const STATUS_WEIGHT = [0, 1 / 3, 2 / 3, 1];
+const DEFAULT_PRESETS = [
+  { id: 'kakao', name: '카카오 이모티콘 (360x360, 150KB 기준 예시)', w: 360, h: 360, maxKB: 150, marginPct: 5 },
+  { id: 'kakao-mini', name: '카카오 미니이모티콘 (180x180, 100KB 기준 예시)', w: 180, h: 180, maxKB: 100, marginPct: 5 },
+  { id: 'ogq', name: '네이버 OGQ 스티커 (740x640 예시, 커스텀 가능)', w: 740, h: 640, maxKB: 1000, marginPct: 3 },
+];
+// 처음 열었을 때 바로 손댈 수 있도록 채워 두는 샘플 문구 [문구, 태그]
+const SAMPLE = [
+  ['안녕하세요!', '인사/응원'], ['화이팅!', '인사/응원'], ['고마워요', '인사/응원'], ['축하해요', '인사/응원'],
+  ['좋은 아침~', '인사/응원'], ['잘 자요', '인사/응원'], ['수고했어요', '인사/응원'], ['오늘도 힘내!', '인사/응원'],
+  ['배고파…', '일상/공감'], ['졸려요', '일상/공감'], ['출근 중', '일상/공감'], ['퇴근!', '일상/공감'],
+  ['밥 먹었어?', '일상/공감'], ['나도 그래', '일상/공감'], ['사랑해요', '감정표현'], ['감동이야', '감정표현'],
+  ['미안해요', '감정표현'], ['화났어!', '감정표현'], ['엉엉', '감정표현'], ['부끄러워', '감정표현'],
+  ['헐 대박', '리액션'], ['ㅋㅋㅋㅋ', '리액션'], ['오케이~', '리액션'], ['그럼그럼', '리액션'],
+  ['궁금해?', '리액션'], ['기다릴게', '기타'], ['응 알겠어', '리액션'], ['짝짝짝', '리액션'],
+  ['생일 축하해', '인사/응원'], ['쉬는 중', '일상/공감'], ['두근두근', '감정표현'], ['안녕~ 또 봐', '기타'],
+];
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const pad2 = n => String(n).padStart(2, '0');
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const clone = o => JSON.parse(JSON.stringify(o));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const statusIdx = s => Math.max(0, STATUSES.indexOf(s));
+const fmtKB = b => (b / 1024).toFixed(1) + 'KB';
+
+function toast(msg, type = 'info', ms = 3400) {
+  const el = document.createElement('div');
+  el.className = 'toast ' + type;
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; setTimeout(() => el.remove(), 320); }, ms);
+}
+
+function isQuotaError(e) {
+  return e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+}
+
+function loadImg(src) {
+  return new Promise((res, rej) => {
+    const im = new Image();
+    im.onload = () => res(im);
+    im.onerror = () => rej(new Error('이미지를 읽을 수 없어요'));
+    im.src = src;
+  });
+}
+
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+  return c;
+}
+
+/** 이미지/캔버스를 최대 변 길이 max 이내로 줄인 캔버스를 돌려줘요 (확대는 하지 않음) */
+function capCanvas(src, max) {
+  const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
+  const s = Math.min(1, max / Math.max(w, h));
+  const c = makeCanvas(w * s, h * s);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, 0, 0, c.width, c.height);
+  return c;
+}
+
+function canvasToBlob(c, type = 'image/png', q) {
+  return new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('이미지 변환 실패')), type, q));
+}
+
+function downloadBlob(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  a.style.display = 'none';
+  document.body.appendChild(a); a.click();
+  // 바로 지우면 일부 브라우저가 파일명을 잃어버려서 잠시 뒤에 정리
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 4000);
+}
+
+function safeName(s) {
+  return String(s || '').replace(/[\\/:*?"<>|\s]+/g, '_').replace(/_+/g, '_').slice(0, 30).replace(/^_|_$/g, '');
+}
+
+/* =====================================================================
+ * 2. 상태와 저장 (localStorage)
+ *    - 텍스트·설정은 하나의 메타 키에, 이미지는 슬롯·종류별 개별 키에 저장
+ *    - 이미지 저장이 용량 초과로 실패하면 점점 작은 형식으로 재시도하고,
+ *      그래도 안 되면 이 창(메모리)에서만 유지하며 사용자에게 안내
+ * ===================================================================== */
+function defaultSlots() {
+  return Array.from({ length: MAX_SLOTS }, (_, i) => ({ tag: SAMPLE[i][1], text: SAMPLE[i][0], status: '미착수', ops: [], edit: null }));
+}
+function defaultState() {
+  return {
+    v: 1, mode: 24, current: 0, quick: false,
+    slots: defaultSlots(),
+    presets: clone(DEFAULT_PRESETS), presetId: 'kakao',
+    studio: { alphaTh: 0, tol: 20, contiguous: true, stroke: 8, feather: 1, bg: 'checker', zoom: 'fit', autoNext: false, removeMode: false },
+    review: { trim: true, margin: true, preferProc: true, prefix: '' },
+    checklist: { typo: false, dup: false, copyright: false },
+  };
+}
+function validOp(o) {
+  return o && Number.isFinite(o.x) && Number.isFinite(o.y) && Number.isFinite(o.tol);
+}
+function normPreset(p, i) {
+  return {
+    id: typeof p.id === 'string' && p.id ? p.id : 'p' + Date.now() + i,
+    name: typeof p.name === 'string' && p.name ? p.name : '프리셋 ' + (i + 1),
+    w: clamp(parseInt(p.w) || 360, 16, 4096), h: clamp(parseInt(p.h) || 360, 16, 4096),
+    maxKB: clamp(parseFloat(p.maxKB) || 150, 1, 20480), marginPct: clamp(parseFloat(p.marginPct) || 0, 0, 40),
+  };
+}
+function normalizeState(s) {
+  const d = defaultState();
+  if (!s || typeof s !== 'object') return d;
+  const out = { ...d };
+  out.mode = s.mode === 32 ? 32 : 24;
+  out.quick = !!s.quick;
+  out.slots = d.slots.map((ds, i) => {
+    const x = (Array.isArray(s.slots) && s.slots[i]) || {};
+    return {
+      tag: TAGS.includes(x.tag) ? x.tag : ds.tag,
+      text: typeof x.text === 'string' ? x.text : ds.text,
+      status: STATUSES.includes(x.status) ? x.status : '미착수',
+      ops: Array.isArray(x.ops) ? x.ops.filter(validOp) : [],
+      edit: x.edit && typeof x.edit === 'object' ? x.edit : null,
+    };
+  });
+  out.presets = Array.isArray(s.presets) && s.presets.length ? s.presets.map(normPreset) : clone(DEFAULT_PRESETS);
+  out.presetId = out.presets.some(p => p.id === s.presetId) ? s.presetId : out.presets[0].id;
+  out.studio = { ...d.studio, ...(s.studio || {}) };
+  out.review = { ...d.review, ...(s.review || {}) };
+  out.checklist = { ...d.checklist, ...(s.checklist || {}) };
+  out.current = clamp(parseInt(s.current) || 0, 0, out.mode - 1);
+  return out;
+}
+
+let state;
+const images = Array.from({ length: MAX_SLOTS }, () => ({ o: null, p: null })); // 메모리 원본(dataURL)
+const imgVer = new Array(MAX_SLOTS).fill(0);   // 이미지가 바뀔 때마다 증가 → 변환 캐시 무효화
+const memOnly = new Set();                      // 저장 공간 부족으로 메모리에만 있는 이미지 "i.k"
+const reduced = new Set();                      // 축소/압축 저장된 이미지 "i.k"
+
+function loadAll() {
+  let raw = null;
+  try { raw = JSON.parse(localStorage.getItem(LS_META) || 'null'); } catch (e) { raw = null; }
+  state = normalizeState(raw);
+  for (let i = 0; i < MAX_SLOTS; i++) {
+    for (const k of ['o', 'p']) {
+      try { images[i][k] = localStorage.getItem(LS_IMG(i, k)); } catch (e) { images[i][k] = null; }
+    }
+  }
+}
+
+let saveTimer = null;
+function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(saveMeta, 250); }
+function saveMeta() {
+  clearTimeout(saveTimer);
+  try {
+    localStorage.setItem(LS_META, JSON.stringify(state));
+  } catch (e) {
+    toast(isQuotaError(e) ? '저장 공간이 가득 차 기획안을 저장하지 못했어요. 이미지 일부를 비우거나 JSON 백업 후 정리해 주세요.' : '기획안 저장 중 오류가 발생했어요.', 'error', 6000);
+  }
+  updateStorageMeter();
+}
+
+function scaledCanvas(c, max) { return Math.max(c.width, c.height) > max ? capCanvas(c, max) : c; }
+function webpURL(c, q) {
+  try { const d = c.toDataURL('image/webp', q); return d.startsWith('data:image/webp') ? d : null; } catch (e) { return null; }
+}
+
+/** 캔버스를 슬롯 이미지로 보관: 메모리엔 최고 품질, localStorage엔 들어가는 만큼 단계적으로 줄여서 저장 */
+function storeImage(i, k, canvas) {
+  const c = scaledCanvas(canvas, MAX_DIM);
+  const best = c.toDataURL('image/png');
+  images[i][k] = best;
+  imgVer[i]++;
+  const key = LS_IMG(i, k), id = i + '.' + k;
+  try { localStorage.removeItem(key); } catch (e) { /* 무시 */ }
+  memOnly.delete(id); reduced.delete(id);
+  const attempts = [
+    () => best,
+    () => webpURL(c, 0.95),
+    () => scaledCanvas(c, 512).toDataURL('image/png'),
+    () => webpURL(scaledCanvas(c, 512), 0.9),
+    () => webpURL(scaledCanvas(c, 256), 0.85) || scaledCanvas(c, 256).toDataURL('image/png'),
+  ];
+  for (let a = 0; a < attempts.length; a++) {
+    const d = attempts[a]();
+    if (!d) continue;
+    try {
+      localStorage.setItem(key, d);
+      if (a > 0) {
+        reduced.add(id);
+        toast(`${pad2(i + 1)}번 ${k === 'o' ? '원본' : '가공본'}은 저장 공간 절약을 위해 압축·축소해 보관했어요. (지금 화면에서는 원래 품질로 작업돼요)`, 'warn', 5000);
+      }
+      updateStorageMeter();
+      return true;
+    } catch (e) {
+      if (!isQuotaError(e)) break;
+    }
+  }
+  memOnly.add(id);
+  toast(`저장 공간이 부족해 ${pad2(i + 1)}번 이미지는 이 창에서만 유지돼요. 새로고침 전에 ZIP/JSON 백업을 받아 두세요.`, 'error', 7000);
+  updateStorageMeter();
+  return false;
+}
+
+function removeImage(i, k) {
+  images[i][k] = null; imgVer[i]++;
+  memOnly.delete(i + '.' + k); reduced.delete(i + '.' + k);
+  try { localStorage.removeItem(LS_IMG(i, k)); } catch (e) { /* 무시 */ }
+}
+
+function storageUsage() {
+  let chars = 0;
+  try {
+    for (let n = 0; n < localStorage.length; n++) {
+      const k = localStorage.key(n);
+      if (k && k.startsWith(LS_PREFIX)) chars += k.length + (localStorage.getItem(k) || '').length;
+    }
+  } catch (e) { /* 무시 */ }
+  return chars;
+}
+function updateStorageMeter() {
+  const used = storageUsage();
+  const pct = clamp(used / STORAGE_LIMIT * 100, 0, 100);
+  $('#storageText').textContent = `${(used / 1048576).toFixed(2)}MB 사용 (${pct.toFixed(0)}%)`;
+  $('#storageBar').style.width = pct + '%';
+  const m = $('#storageMeter');
+  m.classList.toggle('hi', pct >= 70 && pct < 90);
+  m.classList.toggle('full', pct >= 90);
+  const notes = [];
+  if (memOnly.size) notes.push(`⚠ 이미지 ${memOnly.size}개는 저장 공간 부족으로 이 창에서만 유지 중`);
+  else if (reduced.size) notes.push(`이미지 ${reduced.size}개는 압축·축소 저장됨`);
+  else if (pct >= 80) notes.push('저장 공간이 거의 찼어요. JSON 백업을 권장해요.');
+  $('#storageNote').textContent = notes.join(' · ');
+}
+
+/* =====================================================================
+ * 3. 이미지 불러오기 (파일 → 슬롯)
+ * ===================================================================== */
+async function fileToCanvas(file) {
+  const url = URL.createObjectURL(file);
+  try { return capCanvas(await loadImg(url), MAX_DIM); }
+  finally { URL.revokeObjectURL(url); }
+}
+
+function setSlotOriginal(i, canvas) {
+  storeImage(i, 'o', canvas);
+  removeImage(i, 'p');
+  const s = state.slots[i];
+  s.ops = []; s.edit = null;
+  s.status = '러프';
+  invalidateResult(i);
+}
+
+/** 여러 파일을 start 슬롯부터 순서대로 채워요 */
+async function importFiles(fileList, start) {
+  const files = [...fileList].filter(f => /^image\/(png|webp|jpeg)$/.test(f.type) || /\.(png|webp|jpe?g)$/i.test(f.name));
+  if (!files.length) { toast('PNG · WEBP · JPG 이미지만 불러올 수 있어요.', 'warn'); return; }
+  const room = state.mode - start;
+  const list = files.slice(0, room);
+  if (files.length > room) toast(`남은 칸이 ${room}개라 ${files.length - room}개 파일은 건너뛰었어요.`, 'warn');
+  const overwrite = list.filter((_, n) => images[start + n].o || images[start + n].p).length;
+  if (overwrite && !confirm(`이미 이미지가 있는 칸 ${overwrite}개를 덮어써요. 계속할까요?`)) return;
+  let ok = 0;
+  for (let n = 0; n < list.length; n++) {
+    try { setSlotOriginal(start + n, await fileToCanvas(list[n])); ok++; }
+    catch (e) { toast(`${list[n].name}: ${e.message}`, 'error'); }
+  }
+  saveMeta();
+  if (ok) toast(`${ok}개 이미지를 ${pad2(start + 1)}번 칸부터 불러왔어요.`, 'success');
+  renderBoard(); renderStrip();
+  if (activeTab === 2) studioOpen(state.current);
+  if (activeTab === 3) renderReview();
+}
+
+let pendingUploadStart = 0;
+function pickFiles(start) {
+  pendingUploadStart = start;
+  const fi = $('#fileInput');
+  fi.value = '';
+  fi.click();
+}
+$('#fileInput').addEventListener('change', e => { if (e.target.files.length) importFiles(e.target.files, pendingUploadStart); });
+
+/* =====================================================================
+ * 4. 탭 전환
+ * ===================================================================== */
+let activeTab = 1;
+function showTab(n) {
+  activeTab = n;
+  $$('.tab').forEach(b => b.classList.toggle('active', +b.dataset.tab === n));
+  $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'tab' + n));
+  if (n === 1) renderBoard();
+  if (n === 2) studioOpen(state.current);
+  if (n === 3) renderReview();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+$$('.tab').forEach(b => b.addEventListener('click', () => showTab(+b.dataset.tab)));
+
+/* =====================================================================
+ * 5. 탭 1: 기획 보드
+ * ===================================================================== */
+function thumbSrc(i) { return images[i].p || images[i].o; }
+
+function slotCardHTML(i) {
+  const s = state.slots[i], src = thumbSrc(i), si = statusIdx(s.status);
+  const label = images[i].p ? '가공본' : images[i].o ? '원본' : '';
+  return `<div class="slot-card s${si}${i === state.current ? ' current' : ''}${state.quick ? ' quick' : ''}" data-i="${i}">
+    <div class="slot-top">
+      <span class="num">${pad2(i + 1)}</span>
+      <select class="tag-sel" title="상황/감정 태그">${TAGS.map(t => `<option${t === s.tag ? ' selected' : ''}>${t}</option>`).join('')}</select>
+    </div>
+    <div class="thumb ${src ? 'checker' : ''}" data-act="upload" title="클릭하거나 파일을 끌어다 놓아 이미지 연결">
+      ${src ? `<img src="${src}" alt="${pad2(i + 1)}번 이미지"><span class="tag-img">${label}</span>` : '<span>＋ 이미지 연결<br><span class="small">클릭 또는 드래그</span></span>'}
+    </div>
+    <input type="text" class="text" value="${esc(s.text)}" placeholder="문구/대사 입력" maxlength="60">
+    <select class="status-sel" style="color:${STATUS_COLORS[si]}" title="진행 상태">${STATUSES.map(t => `<option${t === s.status ? ' selected' : ''}>${t}</option>`).join('')}</select>
+    <div class="slot-actions">
+      <button class="btn" data-act="select" title="이 슬롯을 작업 슬롯으로 선택">선택</button>
+      <button class="btn" data-act="studio" title="배경 투명·흰 테두리 탭에서 열기">가공 →</button>
+      <button class="btn" data-act="review" title="변환·검수 탭에서 열기">검수 →</button>
+    </div>
+  </div>`;
+}
+
+function renderBoard() {
+  $$('#modeSeg button').forEach(b => b.classList.toggle('on', +b.dataset.mode === state.mode));
+  $('#quickToggle').checked = state.quick;
+  const grid = $('#slotGrid');
+  grid.innerHTML = Array.from({ length: state.mode }, (_, i) => slotCardHTML(i)).join('');
+  const hiddenWithData = state.mode === 24 ? [...Array(8)].map((_, n) => 24 + n).filter(i => images[i].o || images[i].p).length : 0;
+  $('#hiddenNote').textContent = state.mode === 24
+    ? `25~32번 칸 내용은 숨겨진 상태로 그대로 보관돼요${hiddenWithData ? ` (이미지 ${hiddenWithData}개 포함)` : ''}. 32칸으로 바꾸면 다시 보여요.`
+    : '';
+  renderStats();
+}
+
+function updateSlotCard(i) {
+  const old = $(`.slot-card[data-i="${i}"]`);
+  if (!old) return;
+  const tmp = document.createElement('div');
+  tmp.innerHTML = slotCardHTML(i);
+  old.replaceWith(tmp.firstElementChild);
+}
+
+function renderStats() {
+  const n = state.mode, slots = state.slots.slice(0, n);
+  const counts = STATUSES.map(st => slots.filter(s => s.status === st).length);
+  const pct = Math.round(slots.reduce((a, s) => a + STATUS_WEIGHT[statusIdx(s.status)], 0) / n * 100);
+  $('#progressPct').textContent = pct + '%';
+  $('#stackBar').innerHTML = counts.map((c, k) => `<div style="width:${c / n * 100}%;background:${STATUS_COLORS[k]}" title="${STATUSES[k]} ${c}개"></div>`).join('');
+  $('#statusLegend').innerHTML = counts.map((c, k) => `<span><span class="dot" style="background:${STATUS_COLORS[k]}"></span>${STATUSES[k]} <b>${c}</b></span>`).join('')
+    + `<span>이미지 연결 <b>${slots.filter((_, i) => images[i].o || images[i].p).length}</b>/${n}</span>`;
+  const max = Math.max(1, ...TAGS.map(t => slots.filter(s => s.tag === t).length));
+  $('#tagDist').innerHTML = TAGS.map((t, k) => {
+    const c = slots.filter(s => s.tag === t).length;
+    return `<div class="tag-row"><span>${t}</span><div class="bar"><div style="width:${c / max * 100}%;background:${TAG_COLORS[k]}"></div></div><b>${c}</b></div>`;
+  }).join('');
+}
+
+function selectSlot(i) {
+  const prev = state.current;
+  state.current = clamp(i, 0, state.mode - 1);
+  scheduleSave();
+  if (prev !== state.current) {
+    const a = $(`.slot-card[data-i="${prev}"]`), b = $(`.slot-card[data-i="${state.current}"]`);
+    a && a.classList.remove('current'); b && b.classList.add('current');
+  }
+}
+
+$('#modeSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-mode]');
+  if (!b) return;
+  state.mode = +b.dataset.mode;
+  state.current = clamp(state.current, 0, state.mode - 1);
+  saveMeta(); renderBoard(); renderStrip();
+  toast(`${state.mode}칸 기획 보드로 바꿨어요.`);
+});
+$('#quickToggle').addEventListener('change', e => {
+  state.quick = e.target.checked; saveMeta(); renderBoard();
+  if (state.quick) {
+    const inp = $(`.slot-card[data-i="${state.current}"] input.text`);
+    inp && (inp.focus(), inp.select());
+    toast('빠른 문구 입력: 문구를 쓰고 Enter를 누르면 다음 칸으로 넘어가요.');
+  }
+});
+
+const grid = $('#slotGrid');
+grid.addEventListener('input', e => {
+  const card = e.target.closest('.slot-card'); if (!card) return;
+  const i = +card.dataset.i;
+  if (e.target.classList.contains('text')) { state.slots[i].text = e.target.value; scheduleSave(); }
+});
+grid.addEventListener('change', e => {
+  const card = e.target.closest('.slot-card'); if (!card) return;
+  const i = +card.dataset.i;
+  if (e.target.classList.contains('tag-sel')) state.slots[i].tag = e.target.value;
+  else if (e.target.classList.contains('status-sel')) { state.slots[i].status = e.target.value; updateSlotCard(i); }
+  else return;
+  saveMeta(); renderStats();
+});
+grid.addEventListener('focusin', e => {
+  const card = e.target.closest('.slot-card');
+  if (card && e.target.classList.contains('text')) selectSlot(+card.dataset.i);
+});
+grid.addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.classList.contains('text') || e.isComposing) return;
+  e.preventDefault();
+  const i = +e.target.closest('.slot-card').dataset.i;
+  if (state.quick && i + 1 < state.mode) {
+    const next = $(`.slot-card[data-i="${i + 1}"] input.text`);
+    next.focus(); next.select();
+    next.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  } else {
+    e.target.blur();
+    if (state.quick) toast('마지막 칸까지 입력했어요!', 'success');
+  }
+});
+grid.addEventListener('click', e => {
+  const actEl = e.target.closest('[data-act]'); if (!actEl) return;
+  const i = +actEl.closest('.slot-card').dataset.i;
+  const act = actEl.dataset.act;
+  selectSlot(i);
+  if (act === 'upload') pickFiles(i);
+  else if (act === 'studio') showTab(2);
+  else if (act === 'review') { reviewSel.add(i); showTab(3); focusReviewCard(i, true); }
+  else if (act === 'select') toast(`${pad2(i + 1)}번 슬롯을 작업 슬롯으로 선택했어요.`);
+});
+// 보드 카드에 이미지를 바로 끌어다 놓기
+grid.addEventListener('dragover', e => {
+  const card = e.target.closest('.slot-card'); if (!card) return;
+  e.preventDefault(); card.classList.add('dragover');
+});
+grid.addEventListener('dragleave', e => { const card = e.target.closest('.slot-card'); card && card.classList.remove('dragover'); });
+grid.addEventListener('drop', e => {
+  const card = e.target.closest('.slot-card'); if (!card) return;
+  e.preventDefault(); card.classList.remove('dragover');
+  const i = +card.dataset.i; selectSlot(i);
+  importFiles(e.dataTransfer.files, i);
+});
+
+$('#bulkUploadBtn').addEventListener('click', () => {
+  toast(`선택한 파일들을 ${pad2(state.current + 1)}번 칸부터 순서대로 채워요. (파일명 순)`);
+  pickFiles(state.current);
+});
+
+/* ---- JSON 백업 / 복원 ---- */
+$('#exportJsonBtn').addEventListener('click', () => {
+  const data = { app: 'emoticon-studio', version: 1, exportedAt: new Date().toISOString(), state, images: images.map(x => ({ o: x.o, p: x.p })) };
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  downloadBlob(blob, `emoticon_backup_${new Date().toISOString().slice(0, 10)}.json`);
+  toast('기획안·이미지·프리셋을 JSON으로 백업했어요.', 'success');
+});
+$('#importJsonBtn').addEventListener('click', () => { const ji = $('#jsonInput'); ji.value = ''; ji.click(); });
+$('#jsonInput').addEventListener('change', async e => {
+  const f = e.target.files[0]; if (!f) return;
+  let data;
+  try { data = JSON.parse(await f.text()); } catch (err) { toast('JSON 파일을 읽을 수 없어요.', 'error'); return; }
+  if (!data || data.app !== 'emoticon-studio' || !data.state) { toast('이 앱에서 만든 백업 파일이 아니에요.', 'error'); return; }
+  if (!confirm('현재 작업 내용을 백업 파일 내용으로 바꿔요. 계속할까요?')) return;
+  clearStorage();
+  state = normalizeState(data.state);
+  saveMeta();
+  const imgs = Array.isArray(data.images) ? data.images : [];
+  let restored = 0;
+  for (let i = 0; i < MAX_SLOTS; i++) {
+    for (const k of ['o', 'p']) {
+      const d = imgs[i] && imgs[i][k];
+      if (typeof d === 'string' && d.startsWith('data:image/')) {
+        try { storeImage(i, k, capCanvas(await loadImg(d), MAX_DIM)); restored++; } catch (err) { /* 손상된 이미지는 건너뜀 */ }
+      }
+    }
+  }
+  Object.keys(results).forEach(k => invalidateResult(+k));
+  reviewSel.clear();
+  applyStudioControls(); renderBoard(); renderStrip(); renderPresetForm();
+  toast(`백업을 복원했어요. (이미지 ${restored}개)`, 'success');
+});
+
+function clearStorage() {
+  const keys = [];
+  for (let n = 0; n < localStorage.length; n++) { const k = localStorage.key(n); if (k && k.startsWith(LS_PREFIX)) keys.push(k); }
+  keys.forEach(k => localStorage.removeItem(k));
+  for (let i = 0; i < MAX_SLOTS; i++) { images[i].o = images[i].p = null; imgVer[i]++; }
+  memOnly.clear(); reduced.clear();
+}
+$('#resetBtn').addEventListener('click', () => {
+  if (!confirm('기획안·이미지·프리셋을 모두 지우고 처음 상태로 돌아가요. 되돌릴 수 없어요. 계속할까요?')) return;
+  clearStorage();
+  state = defaultState();
+  Object.keys(results).forEach(k => invalidateResult(+k));
+  reviewSel.clear();
+  saveMeta(); applyStudioControls(); renderBoard(); renderStrip(); renderPresetForm();
+  toast('처음 상태로 초기화했어요.', 'success');
+});
+
+/* =====================================================================
+ * 6. 탭 2: 배경 투명 · 흰 테두리 스튜디오
+ * ===================================================================== */
+const S = { i: 0, token: 0, W: 0, H: 0, srcData: null, out: null, pad: 0, raf: 0, comparing: false, fromProc: false };
+const preview = $('#previewCanvas');
+const stage = $('#stage');
+
+/** 1차원 제곱 거리 변환 (Felzenszwalb & Huttenlocher) */
+function dt1d(f, n, d, v, z) {
+  let k = 0; v[0] = 0; z[0] = -1e20; z[1] = 1e20;
+  for (let q = 1; q < n; q++) {
+    let s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+    while (s <= z[k]) { k--; s = ((f[q] + q * q) - (f[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+    k++; v[k] = q; z[k] = s; z[k + 1] = 1e20;
+  }
+  k = 0;
+  for (let q = 0; q < n; q++) {
+    while (z[k + 1] < q) k++;
+    const dq = q - v[k];
+    d[q] = dq * dq + f[v[k]];
+  }
+}
+/** 2차원 유클리드 거리 변환: 마스크(1=캐릭터) 바깥 픽셀마다 가장 가까운 캐릭터 픽셀까지의 거리 */
+function edt(mask, w, h) {
+  const g = new Float64Array(w * h);
+  for (let p = 0; p < g.length; p++) g[p] = mask[p] ? 0 : 1e20;
+  const n = Math.max(w, h);
+  const f = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
+  for (let x = 0; x < w; x++) {               // 세로 방향
+    for (let y = 0; y < h; y++) f[y] = g[y * w + x];
+    dt1d(f, h, d, v, z);
+    for (let y = 0; y < h; y++) g[y * w + x] = d[y];
+  }
+  for (let y = 0; y < h; y++) {               // 가로 방향
+    const o = y * w;
+    for (let x = 0; x < w; x++) f[x] = g[o + x];
+    dt1d(f, w, d, v, z);
+    for (let x = 0; x < w; x++) g[o + x] = Math.sqrt(d[x]);
+  }
+  return g;
+}
+
+/** 클릭 지점 색을 기준으로 배경 제거 (연결 영역 플러드 필 또는 같은 색 전체) */
+function applyRemoval(data, W, H, op) {
+  const x = clamp(Math.floor(op.x), 0, W - 1), y = clamp(Math.floor(op.y), 0, H - 1);
+  const p0 = (y * W + x) * 4;
+  if (data[p0 + 3] === 0) return;
+  const tr = data[p0], tg = data[p0 + 1], tb = data[p0 + 2];
+  const T = op.tol / 100 * 442;              // RGB 유클리드 최대 거리 ≈ 441.7
+  const soft = Math.max(6, T * 0.25);         // 경계 부드럽게 줄이는 구간
+  const distAt = p => { const dr = data[p] - tr, dg = data[p + 1] - tg, db = data[p + 2] - tb; return Math.sqrt(dr * dr + dg * dg + db * db); };
+  if (op.contiguous === false) {
+    for (let p = 0; p < data.length; p += 4) {
+      if (data[p + 3] === 0) continue;
+      const d = distAt(p);
+      if (d <= T) data[p + 3] = 0;
+      else if (d < T + soft) data[p + 3] = Math.round(data[p + 3] * (d - T) / soft);
+    }
+    return;
+  }
+  const visited = new Uint8Array(W * H);
+  const stack = new Int32Array(W * H);
+  let sp = 0;
+  stack[sp++] = y * W + x; visited[y * W + x] = 1;
+  while (sp) {
+    const idx = stack[--sp], p = idx * 4;
+    let spread = false;
+    if (data[p + 3] === 0) spread = true;
+    else {
+      const d = distAt(p);
+      if (d <= T) { data[p + 3] = 0; spread = true; }
+      else if (d < T + soft) data[p + 3] = Math.round(data[p + 3] * (d - T) / soft);
+    }
+    if (!spread) continue;
+    const px = idx % W, py = (idx - px) / W;
+    if (px > 0 && !visited[idx - 1]) { visited[idx - 1] = 1; stack[sp++] = idx - 1; }
+    if (px < W - 1 && !visited[idx + 1]) { visited[idx + 1] = 1; stack[sp++] = idx + 1; }
+    if (py > 0 && !visited[idx - W]) { visited[idx - W] = 1; stack[sp++] = idx - W; }
+    if (py < H - 1 && !visited[idx + W]) { visited[idx + W] = 1; stack[sp++] = idx + W; }
+  }
+}
+
+/** 전체 가공 파이프라인: 클릭 제거 → 알파 임계값 → 흰 테두리 합성 */
+function runPipeline() {
+  const { W, H } = S, st = state.studio;
+  const data = new Uint8ClampedArray(S.srcData.data);
+  for (const op of state.slots[S.i].ops) applyRemoval(data, W, H, op);
+  const th = Math.round(st.alphaTh / 100 * 255);
+  if (th > 0) for (let p = 3; p < data.length; p += 4) if (data[p] < th) data[p] = 0;
+
+  const r = +st.stroke, f = +st.feather;
+  const pad = r > 0 ? Math.ceil(r + f + 2) : 0;
+  const OW = W + pad * 2, OH = H + pad * 2;
+  const out = new ImageData(OW, OH);
+  const o = out.data;
+  let dist = null;
+  if (r > 0) {
+    const mask = new Uint8Array(OW * OH);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
+      if (data[(y * W + x) * 4 + 3] >= 128) mask[(y + pad) * OW + x + pad] = 1;
+    dist = edt(mask, OW, OH);
+  }
+  for (let y = 0; y < OH; y++) {
+    for (let x = 0; x < OW; x++) {
+      const q = y * OW + x, op = q * 4;
+      // 테두리 알파: 두께 r까지 불투명, 그 바깥으로 feather 구간에서 부드럽게 감소 (feather 0이면 1px 안티에일리어싱)
+      let sa = 0;
+      if (dist) {
+        const d = dist[q];
+        if (f <= 0) sa = clamp(r + 0.5 - d, 0, 1);
+        else { const t = (d - r) / f; sa = t <= 0 ? 1 : t >= 1 ? 0 : 1 - t * t * (3 - 2 * t); }
+      }
+      const sx = x - pad, sy = y - pad;
+      let cr = 0, cg = 0, cb = 0, ca = 0;
+      if (sx >= 0 && sy >= 0 && sx < W && sy < H) {
+        const ip = (sy * W + sx) * 4;
+        cr = data[ip]; cg = data[ip + 1]; cb = data[ip + 2]; ca = data[ip + 3] / 255;
+      }
+      // 캐릭터를 흰 테두리 위에 합성 (source-over)
+      const oa = ca + sa * (1 - ca);
+      if (oa <= 0) continue;
+      const wk = sa * (1 - ca);
+      o[op] = (cr * ca + 255 * wk) / oa;
+      o[op + 1] = (cg * ca + 255 * wk) / oa;
+      o[op + 2] = (cb * ca + 255 * wk) / oa;
+      o[op + 3] = oa * 255;
+    }
+  }
+  S.pad = pad;
+  const c = makeCanvas(OW, OH);
+  c.getContext('2d').putImageData(out, 0, 0);
+  S.out = c;
+  drawPreview();
+}
+
+function scheduleProcess() {
+  if (!S.srcData) return;
+  cancelAnimationFrame(S.raf);
+  S.raf = requestAnimationFrame(() => { runPipeline(); updateStudioInfo(); });
+}
+
+function drawPreview() {
+  if (!S.out) return;
+  const ctx = preview.getContext('2d');
+  preview.width = S.out.width; preview.height = S.out.height;
+  ctx.clearRect(0, 0, preview.width, preview.height);
+  if (S.comparing) ctx.putImageData(S.srcData, S.pad, S.pad);
+  else ctx.drawImage(S.out, 0, 0);
+  applyZoom();
+}
+
+function applyZoom() {
+  const z = state.studio.zoom;
+  stage.classList.toggle('zoom', z !== 'fit');
+  if (z === 'fit') { preview.style.width = ''; preview.style.height = ''; }
+  else { preview.style.width = preview.width * +z + 'px'; preview.style.height = preview.height * +z + 'px'; }
+  stage.style.placeItems = z === 'fit' ? 'center' : 'start';
+}
+
+function applyStudioControls() {
+  const st = state.studio;
+  $('#alphaTh').value = st.alphaTh; $('#alphaVal').textContent = st.alphaTh;
+  $('#tol').value = st.tol; $('#tolVal').textContent = st.tol;
+  $('#contiguous').checked = st.contiguous !== false;
+  $('#stroke').value = st.stroke; $('#strokeVal').textContent = st.stroke + 'px';
+  $('#feather').value = st.feather; $('#featherVal').textContent = st.feather + 'px';
+  $('#removeToggle').checked = !!st.removeMode;
+  $('#autoNext').checked = !!st.autoNext;
+  $('#zoomSel').value = st.zoom;
+  $$('#bgSeg button').forEach(b => b.classList.toggle('on', b.dataset.bg === st.bg));
+  stage.classList.remove('bg-white', 'bg-dark', 'bg-checker');
+  stage.classList.add('bg-' + st.bg);
+  stage.classList.toggle('picking', !!st.removeMode);
+  $('#modeHint').textContent = st.removeMode ? '클릭 배경 제거 모드: 지울 배경을 클릭하세요' : '';
+}
+
+function updateStudioHeader() {
+  const i = S.i, s = state.slots[i];
+  $('#stNum').textContent = pad2(i + 1);
+  $('#stText').textContent = s.text || '(문구 없음)';
+  $('#stMeta').textContent = `${s.tag} · ${s.status}${images[i].p ? ' · 가공본 저장됨' : ''}`;
+}
+function updateStudioInfo() {
+  const ops = state.slots[S.i].ops;
+  $('#opsInfo').textContent = `클릭 제거 ${ops.length}회`;
+  if (S.srcData && S.out) {
+    $('#imgInfo').textContent = `작업 크기 ${S.W}×${S.H}px → 결과 ${S.out.width}×${S.out.height}px${S.pad ? ` (테두리 여유 ${S.pad}px 포함)` : ''}`;
+  } else $('#imgInfo').textContent = '';
+}
+
+async function studioOpen(i) {
+  i = clamp(i, 0, state.mode - 1);
+  state.current = i; S.i = i; scheduleSave();
+  const token = ++S.token;
+  updateStudioHeader(); renderStrip(); applyStudioControls();
+  const src = images[i].o || images[i].p;
+  S.fromProc = !images[i].o && !!images[i].p;
+  $('#procSourceNotice').style.display = S.fromProc ? '' : 'none';
+  if (!src) {
+    S.srcData = null; S.out = null;
+    preview.style.display = 'none'; $('#stageEmpty').style.display = '';
+    updateStudioInfo();
+    return;
+  }
+  let img;
+  try { img = await loadImg(src); } catch (e) { toast(e.message, 'error'); return; }
+  if (token !== S.token) return;   // 그 사이 다른 슬롯으로 이동함
+  const c = capCanvas(img, MAX_DIM);
+  S.W = c.width; S.H = c.height;
+  S.srcData = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, S.W, S.H);
+  const ed = state.slots[i].edit;
+  if (ed) {   // 이 슬롯에서 저장했던 설정 복원
+    for (const k of ['alphaTh', 'stroke', 'feather']) if (Number.isFinite(ed[k])) state.studio[k] = ed[k];
+  }
+  if (S.fromProc && !ed) state.studio.stroke = 0;
+  applyStudioControls();
+  preview.style.display = ''; $('#stageEmpty').style.display = 'none';
+  runPipeline(); updateStudioInfo();
+}
+
+function renderStrip() {
+  const el = $('#strip');
+  el.innerHTML = Array.from({ length: state.mode }, (_, i) => {
+    const src = thumbSrc(i), si = statusIdx(state.slots[i].status);
+    return `<div class="strip-item${i === state.current ? ' on' : ''}" data-i="${i}" title="${esc(state.slots[i].text)}">
+      <div class="sthumb ${src ? 'checker' : ''}">${src ? `<img src="${src}" alt="">` : '<span class="small">비어 있음</span>'}<span class="sdot" style="background:${STATUS_COLORS[si]}"></span></div>
+      <div>${pad2(i + 1)}</div></div>`;
+  }).join('');
+  const on = el.querySelector('.strip-item.on');
+  // 페이지 전체가 아니라 스트립만 가로로 스크롤
+  if (on) el.scrollLeft = on.offsetLeft - el.offsetLeft - el.clientWidth / 2 + on.offsetWidth / 2;
+}
+$('#strip').addEventListener('click', e => {
+  const it = e.target.closest('.strip-item'); if (!it) return;
+  studioOpen(+it.dataset.i);
+});
+
+// ---- 스튜디오 조작 이벤트 ----
+$('#bgSeg').addEventListener('click', e => {
+  const b = e.target.closest('button[data-bg]'); if (!b) return;
+  state.studio.bg = b.dataset.bg; scheduleSave(); applyStudioControls();
+});
+$('#zoomSel').addEventListener('change', e => { state.studio.zoom = e.target.value; scheduleSave(); applyZoom(); });
+$('#alphaTh').addEventListener('input', e => { state.studio.alphaTh = +e.target.value; $('#alphaVal').textContent = e.target.value; scheduleSave(); scheduleProcess(); });
+$('#stroke').addEventListener('input', e => { state.studio.stroke = +e.target.value; $('#strokeVal').textContent = e.target.value + 'px'; scheduleSave(); scheduleProcess(); });
+$('#feather').addEventListener('input', e => { state.studio.feather = +e.target.value; $('#featherVal').textContent = e.target.value + 'px'; scheduleSave(); scheduleProcess(); });
+$('#tol').addEventListener('input', e => {
+  state.studio.tol = +e.target.value; $('#tolVal').textContent = e.target.value;
+  const ops = state.slots[S.i].ops;
+  if (state.studio.removeMode && ops.length) { ops[ops.length - 1].tol = state.studio.tol; scheduleProcess(); }
+  scheduleSave();
+});
+$('#contiguous').addEventListener('change', e => {
+  state.studio.contiguous = e.target.checked;
+  const ops = state.slots[S.i].ops;
+  if (state.studio.removeMode && ops.length) { ops[ops.length - 1].contiguous = e.target.checked; scheduleProcess(); }
+  scheduleSave();
+});
+$('#removeToggle').addEventListener('change', e => {
+  state.studio.removeMode = e.target.checked; scheduleSave(); applyStudioControls();
+  if (e.target.checked) toast('미리보기에서 지우고 싶은 배경을 클릭하세요.');
+});
+$('#autoNext').addEventListener('change', e => { state.studio.autoNext = e.target.checked; scheduleSave(); });
+$('#undoOpBtn').addEventListener('click', () => {
+  const ops = state.slots[S.i].ops;
+  if (!ops.length) { toast('취소할 클릭이 없어요.'); return; }
+  ops.pop(); scheduleSave(); scheduleProcess();
+});
+$('#resetOpsBtn').addEventListener('click', () => {
+  state.slots[S.i].ops = []; scheduleSave(); scheduleProcess();
+  $('#pickSwatch').style.background = '';
+});
+
+preview.addEventListener('click', e => {
+  if (!state.studio.removeMode || !S.srcData) return;
+  const rect = preview.getBoundingClientRect();
+  const cx = (e.clientX - rect.left) / rect.width * preview.width;
+  const cy = (e.clientY - rect.top) / rect.height * preview.height;
+  const x = Math.floor(cx - S.pad), y = Math.floor(cy - S.pad);
+  if (x < 0 || y < 0 || x >= S.W || y >= S.H) { toast('이미지 영역 안쪽을 클릭해 주세요.'); return; }
+  // 이미 적용된 제거 결과를 기준으로 색을 찍어요
+  const tmp = new Uint8ClampedArray(S.srcData.data);
+  for (const op of state.slots[S.i].ops) applyRemoval(tmp, S.W, S.H, op);
+  const p = (y * S.W + x) * 4;
+  if (tmp[p + 3] === 0) { toast('이미 투명한 곳이에요. 남아 있는 배경을 클릭해 주세요.'); return; }
+  $('#pickSwatch').style.background = `rgb(${tmp[p]},${tmp[p + 1]},${tmp[p + 2]})`;
+  state.slots[S.i].ops.push({ x, y, tol: state.studio.tol, contiguous: state.studio.contiguous !== false });
+  scheduleSave(); scheduleProcess();
+});
+
+// 원본 비교: 누르고 있는 동안만 원본 표시
+const cmp = $('#compareBtn');
+const cmpOn = e => { e.preventDefault(); if (!S.srcData) return; S.comparing = true; drawPreview(); };
+const cmpOff = () => { if (!S.comparing) return; S.comparing = false; drawPreview(); };
+cmp.addEventListener('pointerdown', cmpOn);
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => cmp.addEventListener(ev, cmpOff));
+
+// 드래그 앤 드롭
+stage.addEventListener('dragover', e => { e.preventDefault(); stage.classList.add('dragover'); });
+stage.addEventListener('dragleave', e => { if (!stage.contains(e.relatedTarget)) stage.classList.remove('dragover'); });
+stage.addEventListener('drop', e => { e.preventDefault(); stage.classList.remove('dragover'); importFiles(e.dataTransfer.files, S.i); });
+// 지정 영역 밖에 떨어뜨려 페이지가 이미지로 바뀌는 것 방지
+window.addEventListener('dragover', e => e.preventDefault());
+window.addEventListener('drop', e => e.preventDefault());
+
+$('#pickFileBtn').addEventListener('click', () => pickFiles(S.i));
+$('#pickFileBtn2').addEventListener('click', () => pickFiles(S.i));
+$('#clearSlotImgBtn').addEventListener('click', () => {
+  const i = S.i;
+  if (!images[i].o && !images[i].p) { toast('이 슬롯에는 이미지가 없어요.'); return; }
+  if (!confirm(`${pad2(i + 1)}번 슬롯의 원본과 가공본을 모두 비울까요?`)) return;
+  removeImage(i, 'o'); removeImage(i, 'p');
+  state.slots[i].ops = []; state.slots[i].edit = null; state.slots[i].status = '미착수';
+  invalidateResult(i); reviewSel.delete(i);
+  saveMeta(); studioOpen(i); updateStorageMeter();
+});
+
+/** 샘플 캐릭터: 단색 하늘색 배경 위 동그란 캐릭터 (클릭 배경 제거를 바로 체험해 볼 수 있게) */
+function drawSampleCharacter() {
+  const c = makeCanvas(640, 640), g = c.getContext('2d');
+  g.fillStyle = '#dcecff'; g.fillRect(0, 0, 640, 640);
+  g.lineWidth = 10; g.strokeStyle = '#2a2633'; g.lineJoin = 'round'; g.lineCap = 'round';
+  // 팔
+  g.fillStyle = '#ffd86b';
+  g.beginPath(); g.ellipse(170, 400, 48, 34, -0.7, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.beginPath(); g.ellipse(478, 300, 48, 34, -0.9, 0, Math.PI * 2); g.fill(); g.stroke();
+  // 몸통
+  g.beginPath(); g.ellipse(320, 350, 165, 150, 0, 0, Math.PI * 2); g.fill(); g.stroke();
+  // 귀
+  g.beginPath(); g.moveTo(205, 250); g.lineTo(215, 140); g.lineTo(285, 210); g.closePath(); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(435, 250); g.lineTo(425, 140); g.lineTo(355, 210); g.closePath(); g.fill(); g.stroke();
+  g.fillStyle = '#ffd86b'; g.beginPath(); g.ellipse(320, 350, 158, 143, 0, 0, Math.PI * 2); g.fill();
+  // 눈·볼·입
+  g.fillStyle = '#2a2633';
+  g.beginPath(); g.ellipse(262, 330, 14, 20, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(378, 330, 14, 20, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#ff9db0';
+  g.beginPath(); g.ellipse(228, 380, 26, 15, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(412, 380, 26, 15, 0, 0, Math.PI * 2); g.fill();
+  g.lineWidth = 8; g.beginPath(); g.arc(320, 368, 34, 0.15 * Math.PI, 0.85 * Math.PI); g.stroke();
+  // 반짝이 (작은 노이즈 느낌 장식)
+  g.fillStyle = '#ffffff';
+  g.beginPath(); g.ellipse(268, 322, 5, 6, 0, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.ellipse(384, 322, 5, 6, 0, 0, Math.PI * 2); g.fill();
+  return c;
+}
+$('#sampleBtn').addEventListener('click', () => {
+  setSlotOriginal(S.i, drawSampleCharacter());
+  state.studio.removeMode = true; state.studio.tol = 20; state.studio.contiguous = true;
+  saveMeta(); renderBoard(); studioOpen(S.i);
+  toast('샘플을 불러왔어요. 하늘색 배경을 클릭해 지워 보세요!', 'success', 4500);
+});
+
+$('#saveProcBtn').addEventListener('click', () => {
+  if (!S.out) { toast('먼저 이미지를 불러와 주세요.', 'warn'); return; }
+  const i = S.i, s = state.slots[i];
+  storeImage(i, 'p', S.out);
+  s.edit = { alphaTh: state.studio.alphaTh, stroke: state.studio.stroke, feather: state.studio.feather };
+  if (statusIdx(s.status) < 2) s.status = '가공완료';
+  invalidateResult(i); reviewSel.add(i);
+  saveMeta(); updateStudioHeader(); renderStrip();
+  toast(`${pad2(i + 1)}번 슬롯에 가공본을 저장했어요.`, 'success');
+  if (state.studio.autoNext && i + 1 < state.mode) studioOpen(i + 1);
+});
+$('#downloadProcBtn').addEventListener('click', async () => {
+  if (!S.out) { toast('먼저 이미지를 불러와 주세요.', 'warn'); return; }
+  const blob = await canvasToBlob(S.out);
+  const nm = safeName(state.slots[S.i].text);
+  downloadBlob(blob, `${pad2(S.i + 1)}${nm ? '_' + nm : ''}.png`);
+});
+
+document.addEventListener('keydown', e => {
+  if (activeTab !== 2) return;
+  if (e.target.matches('input[type=text],input[type=number],textarea,select')) return;
+  if (e.key === 'ArrowLeft' && S.i > 0) { e.preventDefault(); studioOpen(S.i - 1); }
+  if (e.key === 'ArrowRight' && S.i < state.mode - 1) { e.preventDefault(); studioOpen(S.i + 1); }
+});
+
+/* =====================================================================
+ * 7. 탭 3: 사이즈 변환 · 통과 검수
+ * ===================================================================== */
+const results = {};            // 슬롯별 변환 결과 캐시
+const reviewSel = new Set();   // 검수 탭에서 선택된 슬롯
+
+function currentPreset() { return state.presets.find(p => p.id === state.presetId) || state.presets[0]; }
+function invalidateResult(i) {
+  if (results[i]) { URL.revokeObjectURL(results[i].url); delete results[i]; }
+}
+function sigFor(i, p) {
+  const r = state.review;
+  return [p.w, p.h, p.marginPct, r.trim, r.margin, r.preferProc, imgVer[i]].join('|');
+}
+function sourceFor(i) {
+  return state.review.preferProc ? (images[i].p || images[i].o) : (images[i].o || images[i].p);
+}
+
+/** 알파 > th 인 픽셀의 경계 상자 */
+function alphaBBox(data, w, h, th = 8) {
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    const o = y * w * 4;
+    for (let x = 0; x < w; x++) {
+      if (data[o + x * 4 + 3] > th) {
+        if (x < x0) x0 = x; if (x > x1) x1 = x;
+        if (y < y0) y0 = y; if (y > y1) y1 = y;
+      }
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, x1, y1 };
+}
+
+/** 고품질 축소: 절반씩 단계적으로 줄인 뒤 최종 크기로 그리기 */
+function drawResized(ctx, src, sx, sy, sw, sh, dx, dy, dw, dh) {
+  let cur = makeCanvas(sw, sh);
+  cur.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, sw, sh);
+  while (cur.width / 2 >= dw && cur.height / 2 >= dh && cur.width > 2) {
+    const nx = makeCanvas(cur.width / 2, cur.height / 2), g = nx.getContext('2d');
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+    g.drawImage(cur, 0, 0, nx.width, nx.height);
+    cur = nx;
+  }
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(cur, 0, 0, cur.width, cur.height, dx, dy, dw, dh);
+}
+
+/** 픽셀 통계: 경계 상자, 모서리 알파, 투명/반투명 픽셀 수 */
+function analyze(data, w, h) {
+  const bbox = alphaBBox(data, w, h, 16);
+  const cornerIdx = [0, w - 1, (h - 1) * w, h * w - 1];
+  const corners = cornerIdx.map(q => data[q * 4 + 3]);
+  let transparent = 0, visible = 0, lowAlpha = 0;
+  for (let p = 3; p < data.length; p += 4) {
+    const a = data[p];
+    if (a === 0) transparent++;
+    else { visible++; if (a < 64) lowAlpha++; }
+  }
+  // 보이는 영역(경계 상자) 테두리 줄이 대부분 불투명하면 사각형 통이미지일 가능성이 높아요
+  let rimOpaque = 0, rimTotal = 0;
+  if (bbox) {
+    const at = (x, y) => data[(y * w + x) * 4 + 3];
+    for (let x = bbox.x; x <= bbox.x1; x++) { rimTotal += 2; if (at(x, bbox.y) >= 250) rimOpaque++; if (at(x, bbox.y1) >= 250) rimOpaque++; }
+    for (let y = bbox.y + 1; y < bbox.y1; y++) { rimTotal += 2; if (at(bbox.x, y) >= 250) rimOpaque++; if (at(bbox.x1, y) >= 250) rimOpaque++; }
+  }
+  return { bbox, corners, transparent, visible, lowAlpha, total: w * h, rimRatio: rimTotal ? rimOpaque / rimTotal : 0 };
+}
+
+async function convertSlot(i) {
+  const p = currentPreset(), src = sourceFor(i);
+  if (!src) return null;
+  const sig = sigFor(i, p);
+  if (results[i] && results[i].sig === sig) return results[i];
+  const img = await loadImg(src);
+  const base = makeCanvas(img.naturalWidth, img.naturalHeight);
+  const bctx = base.getContext('2d', { willReadFrequently: true });
+  bctx.drawImage(img, 0, 0);
+  let sx = 0, sy = 0, sw = base.width, sh = base.height;
+  if (state.review.trim) {
+    const bb = alphaBBox(bctx.getImageData(0, 0, sw, sh).data, sw, sh, 8);
+    if (bb) { sx = bb.x; sy = bb.y; sw = bb.w; sh = bb.h; }
+  }
+  const m = state.review.margin ? Math.round(Math.min(p.w, p.h) * p.marginPct / 100) : 0;
+  const aw = Math.max(1, p.w - 2 * m), ah = Math.max(1, p.h - 2 * m);
+  const scale = Math.min(aw / sw, ah / sh);          // Contain: 비율 유지
+  const dw = Math.max(1, Math.round(sw * scale)), dh = Math.max(1, Math.round(sh * scale));
+  const dx = Math.round((p.w - dw) / 2), dy = Math.round((p.h - dh) / 2);   // 중앙 정렬
+  const c = makeCanvas(p.w, p.h);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  drawResized(ctx, base, sx, sy, sw, sh, dx, dy, dw, dh);
+  const blob = await canvasToBlob(c, 'image/png');
+  const stats = analyze(ctx.getImageData(0, 0, c.width, c.height).data, c.width, c.height);
+  invalidateResult(i);
+  results[i] = { sig, blob, url: URL.createObjectURL(blob), w: c.width, h: c.height, upscaled: scale > 1.01, scale, stats, srcW: sw, srcH: sh };
+  return results[i];
+}
+
+const RANK = { pass: 0, warn: 1, fail: 2 };
+const LABEL = { pass: '통과', warn: '주의', fail: '미달', idle: '대기' };
+
+/** 자동 판정 4종 */
+function evaluate(r, p) {
+  const checks = [];
+  // 1) 해상도
+  let st = r.w === p.w && r.h === p.h ? 'pass' : 'fail';
+  let msg = `${r.w}×${r.h}px (목표 ${p.w}×${p.h})`;
+  if (st === 'pass' && r.upscaled) { st = 'warn'; msg += ` · 원본 내용(${r.srcW}×${r.srcH})이 작아 ${r.scale.toFixed(2)}배 확대됨`; }
+  checks.push({ key: '해상도', st, msg });
+  // 2) 파일 용량
+  const kb = r.blob.size / 1024;
+  st = kb > p.maxKB ? 'fail' : kb > p.maxKB * 0.9 ? 'warn' : 'pass';
+  checks.push({ key: '용량', st, msg: `${kb.toFixed(1)}KB / 최대 ${p.maxKB}KB${st === 'fail' ? ' · 색 수·디테일을 줄여 보세요' : st === 'warn' ? ' · 한도에 근접' : ''}` });
+  // 3) 가장자리 여백
+  const s = r.stats, req = Math.round(Math.min(p.w, p.h) * p.marginPct / 100);
+  if (!s.bbox) checks.push({ key: '여백', st: 'fail', msg: '보이는 픽셀이 없어요 (빈 이미지)' });
+  else {
+    const b = s.bbox;
+    const gaps = { 왼쪽: b.x, 위쪽: b.y, 오른쪽: r.w - 1 - b.x1, 아래쪽: r.h - 1 - b.y1 };
+    const minGap = Math.min(...Object.values(gaps));
+    const side = Object.keys(gaps).find(k => gaps[k] === minGap);
+    st = minGap <= 0 ? 'fail' : minGap < req ? 'warn' : 'pass';
+    checks.push({ key: '여백', st, msg: st === 'fail' ? `${side} 가장자리에 닿아 잘릴 위험 (권장 ${req}px)` : `최소 ${minGap}px(${side}) / 권장 ${req}px 이상` });
+  }
+  // 4) 투명 배경
+  const opaqueCorners = s.corners.filter(a => a >= 250).length;
+  const lowRatio = s.visible ? s.lowAlpha / s.visible : 0;
+  if (s.transparent === 0) { st = 'fail'; msg = '투명 픽셀이 전혀 없어요 (배경 미제거)'; }
+  else if (opaqueCorners === 4) { st = 'fail'; msg = '4모서리가 모두 불투명 — 사각형 통이미지 의심'; }
+  else if (s.rimRatio > 0.8) { st = 'fail'; msg = `보이는 영역 외곽의 ${(s.rimRatio * 100).toFixed(0)}%가 불투명 — 배경이 남은 사각형 이미지 의심`; }
+  else if (opaqueCorners > 0) { st = 'warn'; msg = `모서리 ${opaqueCorners}곳이 불투명해요`; }
+  else if (lowRatio > 0.06) { st = 'warn'; msg = `옅은 반투명 픽셀 ${(lowRatio * 100).toFixed(1)}% — 알파 임계값으로 정리 권장`; }
+  else { st = 'pass'; msg = `투명 배경 OK · 옅은 반투명 ${(lowRatio * 100).toFixed(1)}%`; }
+  checks.push({ key: '투명', st, msg });
+  const overall = checks.reduce((a, c) => RANK[c.st] > RANK[a] ? c.st : a, 'pass');
+  return { checks, overall };
+}
+
+function reviewCardHTML(i) {
+  const s = state.slots[i], r = results[i], src = sourceFor(i), p = currentPreset();
+  const fresh = r && r.sig === sigFor(i, p);
+  const ev = fresh ? evaluate(r, p) : null;
+  const ov = ev ? ev.overall : 'idle';
+  const thumb = fresh ? `<img src="${r.url}" alt="" style="width:${r.w >= r.h ? '100%' : 'auto'};height:${r.h > r.w ? '100%' : 'auto'};aspect-ratio:${r.w}/${r.h}">`
+    : src ? `<img src="${src}" alt="" style="opacity:.55">` : '이미지 없음';
+  const list = ev ? ev.checks.map(c => `<li><span class="badge ${c.st}">${LABEL[c.st]}</span><div><span class="lbl">${c.key}</span> <span class="msg">${esc(c.msg)}</span></div></li>`).join('')
+    : `<li><span class="badge idle">대기</span><div class="msg">${src ? '변환·검수를 실행하면 판정이 표시돼요' : '먼저 이미지를 연결해 주세요'}</div></li>`;
+  return `<div class="rv-card${reviewSel.has(i) ? ' selected' : ''}" data-i="${i}">
+    <label class="rv-head"><input type="checkbox" class="rv-sel"${reviewSel.has(i) ? ' checked' : ''}${src ? '' : ' disabled'}>
+      <span class="num">${pad2(i + 1)}</span><span class="rv-text" title="${esc(s.text)}">${esc(s.text) || '<span class="muted">(문구 없음)</span>'}</span>
+      <span class="badge ${ov}">${LABEL[ov]}</span></label>
+    <div class="rv-thumb checker">${thumb}</div>
+    <ul class="rv-checks">${list}</ul>
+    <div class="rv-actions">
+      <button class="btn sm" data-act="convert"${src ? '' : ' disabled'}>변환·검수</button>
+      <button class="btn sm" data-act="dl"${src ? '' : ' disabled'}>PNG 받기</button>
+      <button class="btn sm" data-act="studio">가공 →</button>
+    </div></div>`;
+}
+
+function renderReview() {
+  renderPresetForm();
+  for (const i of [...reviewSel]) if (i >= state.mode || !sourceFor(i)) reviewSel.delete(i);
+  $('#reviewGrid').innerHTML = Array.from({ length: state.mode }, (_, i) => reviewCardHTML(i)).join('');
+  renderSummary();
+}
+function updateReviewCard(i) {
+  const old = $(`.rv-card[data-i="${i}"]`); if (!old) return;
+  const t = document.createElement('div'); t.innerHTML = reviewCardHTML(i);
+  old.replaceWith(t.firstElementChild);
+}
+function renderSummary() {
+  const p = currentPreset();
+  const scope = reviewSel.size ? [...reviewSel] : [];
+  const cnt = { pass: 0, warn: 0, fail: 0, idle: 0 };
+  scope.forEach(i => {
+    const r = results[i];
+    if (r && r.sig === sigFor(i, p)) cnt[evaluate(r, p).overall]++; else cnt.idle++;
+  });
+  $('#summaryScope').textContent = `(선택 ${scope.length}칸 기준)`;
+  $('#reviewSummary').innerHTML = ['pass', 'warn', 'fail', 'idle'].map(k => `<div class="sum-box ${k}"><b>${cnt[k]}</b>${k === 'idle' ? '미검수' : LABEL[k]}</div>`).join('');
+  $('#selCount').textContent = `선택 ${reviewSel.size}칸 / 이미지 있는 칸 ${Array.from({ length: state.mode }, (_, i) => i).filter(sourceFor).length}칸`;
+}
+
+function focusReviewCard(i, run) {
+  requestAnimationFrame(async () => {
+    const el = $(`.rv-card[data-i="${i}"]`); if (!el) return;
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1300);
+    if (run && sourceFor(i)) { await convertSlot(i).catch(e => toast(e.message, 'error')); updateReviewCard(i); renderSummary(); }
+  });
+}
+
+// ---- 프리셋 폼 ----
+function renderPresetForm() {
+  const p = currentPreset();
+  $('#presetSel').innerHTML = state.presets.map(x => `<option value="${esc(x.id)}"${x.id === p.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('');
+  if (document.activeElement !== $('#pName')) $('#pName').value = p.name;
+  if (document.activeElement !== $('#pW')) $('#pW').value = p.w;
+  if (document.activeElement !== $('#pH')) $('#pH').value = p.h;
+  if (document.activeElement !== $('#pKB')) $('#pKB').value = p.maxKB;
+  if (document.activeElement !== $('#pMargin')) $('#pMargin').value = p.marginPct;
+  $('#optTrim').checked = state.review.trim;
+  $('#optMargin').checked = state.review.margin;
+  $('#optPreferProc').checked = state.review.preferProc;
+  $('#optPrefix').value = state.review.prefix;
+  $$('[data-check]').forEach(c => c.checked = !!state.checklist[c.dataset.check]);
+}
+$('#presetSel').addEventListener('change', e => { state.presetId = e.target.value; saveMeta(); renderReview(); });
+function bindPresetField(sel, key, parse, min, max) {
+  $(sel).addEventListener('change', e => {
+    const p = currentPreset();
+    let v = parse(e.target.value);
+    if (key === 'name') { v = String(e.target.value).trim() || p.name; }
+    else { if (!Number.isFinite(v)) v = p[key]; v = clamp(v, min, max); }
+    p[key] = v; e.target.value = v;
+    saveMeta(); renderReview();
+  });
+}
+bindPresetField('#pName', 'name', String);
+bindPresetField('#pW', 'w', v => parseInt(v), 16, 4096);
+bindPresetField('#pH', 'h', v => parseInt(v), 16, 4096);
+bindPresetField('#pKB', 'maxKB', v => parseFloat(v), 1, 20480);
+bindPresetField('#pMargin', 'marginPct', v => parseFloat(v), 0, 40);
+$('#presetDupBtn').addEventListener('click', () => {
+  const p = currentPreset();
+  const np = { ...p, id: 'custom-' + Date.now(), name: p.name.replace(/ \(복제.*\)$/, '') + ' (복제)' };
+  state.presets.push(np); state.presetId = np.id; saveMeta(); renderReview();
+  toast('프리셋을 복제했어요. 이름과 값을 자유롭게 고쳐 쓰세요.', 'success');
+});
+$('#presetDelBtn').addEventListener('click', () => {
+  if (state.presets.length <= 1) { toast('프리셋은 최소 1개가 필요해요.', 'warn'); return; }
+  const p = currentPreset();
+  if (!confirm(`'${p.name}' 프리셋을 삭제할까요?`)) return;
+  state.presets = state.presets.filter(x => x.id !== p.id);
+  state.presetId = state.presets[0].id; saveMeta(); renderReview();
+});
+$('#presetResetBtn').addEventListener('click', () => {
+  if (!confirm('기본 예시 프리셋 3종을 원래 값으로 되돌릴까요? (직접 만든 프리셋은 유지돼요)')) return;
+  const custom = state.presets.filter(x => !DEFAULT_PRESETS.some(d => d.id === x.id));
+  state.presets = [...clone(DEFAULT_PRESETS), ...custom];
+  if (!state.presets.some(x => x.id === state.presetId)) state.presetId = 'kakao';
+  saveMeta(); renderReview(); toast('기본 프리셋을 복원했어요.', 'success');
+});
+$('#optTrim').addEventListener('change', e => { state.review.trim = e.target.checked; saveMeta(); renderReview(); });
+$('#optMargin').addEventListener('change', e => { state.review.margin = e.target.checked; saveMeta(); renderReview(); });
+$('#optPreferProc').addEventListener('change', e => { state.review.preferProc = e.target.checked; saveMeta(); renderReview(); });
+$('#optPrefix').addEventListener('input', e => { state.review.prefix = e.target.value.replace(/[\\/:*?"<>|\s]/g, '_'); scheduleSave(); });
+$$('[data-check]').forEach(c => c.addEventListener('change', () => { state.checklist[c.dataset.check] = c.checked; saveMeta(); }));
+
+// ---- 검수 카드 이벤트 ----
+$('#reviewGrid').addEventListener('change', e => {
+  if (!e.target.classList.contains('rv-sel')) return;
+  const i = +e.target.closest('.rv-card').dataset.i;
+  e.target.checked ? reviewSel.add(i) : reviewSel.delete(i);
+  e.target.closest('.rv-card').classList.toggle('selected', e.target.checked);
+  renderSummary();
+});
+$('#reviewGrid').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-act]'); if (!b) return;
+  const i = +b.closest('.rv-card').dataset.i;
+  state.current = i; scheduleSave();
+  if (b.dataset.act === 'studio') { showTab(2); return; }
+  try {
+    b.disabled = true;
+    const r = await convertSlot(i);
+    if (b.dataset.act === 'dl' && r) downloadBlob(r.blob, fileNameFor(i));
+  } catch (err) { toast(err.message, 'error'); }
+  updateReviewCard(i); renderSummary();
+});
+
+function fileNameFor(i) { return `${state.review.prefix || ''}${pad2(i + 1)}.png`; }
+
+$('#selAllBtn').addEventListener('click', () => {
+  for (let i = 0; i < state.mode; i++) if (sourceFor(i)) reviewSel.add(i);
+  renderReview();
+});
+$('#selDoneBtn').addEventListener('click', () => {
+  reviewSel.clear();
+  for (let i = 0; i < state.mode; i++) if (sourceFor(i) && statusIdx(state.slots[i].status) >= 2) reviewSel.add(i);
+  if (!reviewSel.size) toast('가공완료·최종검수 상태인 칸이 없어요.', 'warn');
+  renderReview();
+});
+$('#selNoneBtn').addEventListener('click', () => { reviewSel.clear(); renderReview(); });
+
+let busy = false;
+async function convertMany(list, label) {
+  const line = $('#progLine'), bar = line.firstElementChild, info = $('#convProgress');
+  line.classList.add('on'); bar.style.width = '0%';
+  const out = [];
+  for (let n = 0; n < list.length; n++) {
+    const i = list[n];
+    info.textContent = `${label}: ${n + 1}/${list.length} (${pad2(i + 1)}번)`;
+    try { const r = await convertSlot(i); if (r) out.push(i); }
+    catch (err) { toast(`${pad2(i + 1)}번 변환 실패: ${err.message}`, 'error'); }
+    updateReviewCard(i);
+    bar.style.width = ((n + 1) / list.length * 100) + '%';
+    await new Promise(r => setTimeout(r, 0));   // 화면 갱신 기회
+  }
+  renderSummary();
+  setTimeout(() => line.classList.remove('on'), 600);
+  return out;
+}
+
+$('#convertSelBtn').addEventListener('click', async () => {
+  if (busy) return;
+  const list = [...reviewSel].sort((a, b) => a - b);
+  if (!list.length) { toast('검수할 슬롯을 선택해 주세요. (카드의 체크박스)', 'warn'); return; }
+  busy = true;
+  try {
+    const done = await convertMany(list, '변환·검수');
+    const p = currentPreset();
+    const c = { pass: 0, warn: 0, fail: 0 };
+    done.forEach(i => c[evaluate(results[i], p).overall]++);
+    $('#convProgress').textContent = `완료: 통과 ${c.pass} · 주의 ${c.warn} · 미달 ${c.fail}`;
+    toast(`${done.length}개 슬롯 변환·검수 완료 (통과 ${c.pass} · 주의 ${c.warn} · 미달 ${c.fail})`, c.fail ? 'warn' : 'success');
+  } finally { busy = false; }
+});
+
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('스크립트 로드 실패'));
+    document.head.appendChild(s);
+  });
+}
+async function ensureJSZip() {
+  if (window.JSZip) return window.JSZip;
+  for (const url of ['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', 'https://unpkg.com/jszip@3.10.1/dist/jszip.min.js']) {
+    try { await loadScript(url); if (window.JSZip) return window.JSZip; } catch (e) { /* 다음 CDN 시도 */ }
+  }
+  throw new Error('ZIP 라이브러리(JSZip)를 불러오지 못했어요. 인터넷 연결을 확인하거나 카드별 PNG 받기를 이용해 주세요.');
+}
+
+function csvCell(v) { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+
+async function downloadZip(list, label) {
+  if (busy) return;
+  list = list.filter(i => sourceFor(i)).sort((a, b) => a - b);
+  if (!list.length) { toast('ZIP으로 묶을 이미지가 있는 슬롯이 없어요.', 'warn'); return; }
+  busy = true;
+  try {
+    const JSZip = await ensureJSZip();
+    const done = await convertMany(list, label);
+    const p = currentPreset();
+    const zip = new JSZip();
+    const rows = [['번호', '파일명', '태그', '문구', '진행상태', '자동판정', '해상도', '용량(KB)', '세부']];
+    for (const i of done) {
+      const r = results[i], ev = evaluate(r, p), s = state.slots[i];
+      zip.file(fileNameFor(i), r.blob);
+      rows.push([pad2(i + 1), fileNameFor(i), s.tag, s.text, s.status, LABEL[ev.overall], `${r.w}x${r.h}`, (r.blob.size / 1024).toFixed(1), ev.checks.map(c => `${c.key}:${LABEL[c.st]}`).join(' / ')]);
+    }
+    zip.file('검수결과.csv', '﻿' + rows.map(r => r.map(csvCell).join(',')).join('\r\n'));
+    $('#convProgress').textContent = 'ZIP 파일 만드는 중…';
+    const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    // 일부 환경에서 한글 파일명이 깨지지 않도록 ZIP 이름은 영문으로
+    downloadBlob(blob, `emoticon_${p.w}x${p.h}_${new Date().toISOString().slice(0, 10)}.zip`);
+    $('#convProgress').textContent = `ZIP 완료: ${done.length}개 파일 (${fmtKB(blob.size)})`;
+    toast(`${done.length}개 이미지를 ZIP으로 묶었어요.`, 'success');
+  } catch (err) {
+    toast(err.message, 'error', 6000);
+    $('#convProgress').textContent = '';
+  } finally { busy = false; }
+}
+$('#zipSelBtn').addEventListener('click', () => {
+  if (!reviewSel.size) { toast('ZIP으로 받을 슬롯을 선택해 주세요.', 'warn'); return; }
+  downloadZip([...reviewSel], '선택 슬롯 ZIP');
+});
+$('#zipDoneBtn').addEventListener('click', () => {
+  const list = [];
+  for (let i = 0; i < state.mode; i++) if (statusIdx(state.slots[i].status) >= 2 && sourceFor(i)) list.push(i);
+  if (!list.length) { toast('가공완료·최종검수 상태이면서 이미지가 있는 슬롯이 없어요.', 'warn'); return; }
+  list.forEach(i => reviewSel.add(i));
+  renderReview();
+  downloadZip(list, '가공완료 전체 ZIP');
+});
+
+$('#markFinalBtn').addEventListener('click', () => {
+  const c = state.checklist;
+  if (!(c.typo && c.dup && c.copyright)) { toast('수동 확인 체크리스트 3개를 모두 확인한 뒤 눌러 주세요.', 'warn'); return; }
+  const p = currentPreset();
+  let n = 0;
+  for (let i = 0; i < state.mode; i++) {
+    const r = results[i];
+    if (r && r.sig === sigFor(i, p) && evaluate(r, p).overall === 'pass') { state.slots[i].status = '최종검수'; n++; }
+  }
+  saveMeta();
+  toast(n ? `${n}개 슬롯을 최종검수로 표시했어요.` : '자동 판정 ‘통과’인 슬롯이 없어요. 먼저 변환·검수를 실행해 주세요.', n ? 'success' : 'warn');
+  renderReview();
+});
+
+/* =====================================================================
+ * 8. 시작
+ * ===================================================================== */
+loadAll();
+if (!localStorage.getItem(LS_META)) saveMeta();   // 첫 방문: 샘플 슬롯 구조를 바로 저장
+for (let i = 0; i < state.mode; i++) if (sourceFor(i)) reviewSel.add(i);
+applyStudioControls();
+renderBoard();
+renderStrip();
+renderPresetForm();
+updateStorageMeter();
+window.addEventListener('beforeunload', () => { if (saveTimer) saveMeta(); });
+</script>
+</body>
+</html>
