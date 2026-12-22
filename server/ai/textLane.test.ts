@@ -3,7 +3,7 @@ import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHan
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
 import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
-import { buildDrillSetPrompt, buildDrillCheckPrompt, buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { buildChatDialoguePrompt, buildDrillSetPrompt, buildDrillCheckPrompt, buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
 import { createBodyFor } from './gemini.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -62,6 +62,15 @@ describe('오늘의 수다 작업 검사', () => {
     expect(r).toMatchObject({ task: 'chat', turn: 1, maxTurns: 3 });
     expect(isTextLaneTask(r!)).toBe(true);
     expect(validateTaskRequest(chat({ chunks: [] }))).toBeNull();
+    // 주제 대화: 표현 배지 없이 주제만 (주제 형식이 틀리면 거절)
+    const t = validateTaskRequest(chat({ chunks: [], topic: { ko: '퇴근 후 뭐 할지', en: 'Any plans after work?' } }));
+    expect(t).toMatchObject({ task: 'chat', chunks: [], topic: { ko: '퇴근 후 뭐 할지' } });
+    expect(validateTaskRequest(chat({ chunks: [], topic: { ko: '', en: 'x' } }))).toBeNull();
+    expect(validateTaskRequest(chat({ chunks: [], topic: { ko: 'x'.repeat(201), en: '' } }))).toBeNull();
+    const tp = buildChatPrompt(t as never);
+    expect(tp).toContain('[오늘의 주제] 퇴근 후 뭐 할지');
+    expect(tp).toContain('고치거나 가르치지 않습니다');
+    expect(tp).not.toContain('[오늘의 표현]');
     expect(validateTaskRequest(chat({ chunks: Array(7).fill('x') }))).toBeNull();
     expect(validateTaskRequest(chat({ history: [{ role: 'system', text: 'hi' }] }))).toBeNull();
     expect(validateTaskRequest(chat({ history: Array(9).fill({ role: 'me', text: 'hi' }) }))).toBeNull();
@@ -132,6 +141,31 @@ describe('표현 모음 → 대화문 · 다른 상황 대화문 작업 검사',
     const body = createBodyFor('gemini-4-hydrogen', c!) as { background: boolean; response_format: { schema: { required: string[] } } };
     expect(body.background).toBe(false);
     expect(body.response_format.schema.required).toEqual(['verdict', 'usedChunk', 'corrected', 'fixes', 'better', 'commentKo']);
+  });
+});
+
+describe('수다 → 원어민 대화문 (chatdlg)', () => {
+  const dlg = (p: Record<string, unknown> = {}) => ({
+    task: 'chatdlg', topic: { ko: '퇴근 후 뭐 할지', en: 'Any plans after work?' }, lineCount: 8, promptVersion: 'cd1',
+    messages: [{ role: 'friend', text: 'Any plans after work?' }, { role: 'me', text: 'I go pilates maybe, 너무 피곤해' }, { role: 'friend', text: 'Nice!' }],
+    ...p,
+  });
+  it('검사: 내 말이 있어야 · 메시지 2~10개 · 줄 수 6~12 · 가벼운 모델 · 바로 받기 · 결과 형식은 표현 모음과 같음', () => {
+    const r = validateTaskRequest(dlg());
+    expect(r).toMatchObject({ task: 'chatdlg', lineCount: 8 });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(dlg({ messages: [{ role: 'friend', text: 'a' }, { role: 'friend', text: 'b' }] }))).toBeNull();
+    expect(validateTaskRequest(dlg({ messages: [{ role: 'me', text: 'a' }] }))).toBeNull();
+    expect(validateTaskRequest(dlg({ messages: Array(11).fill({ role: 'me', text: 'hi' }) }))).toBeNull();
+    expect(validateTaskRequest(dlg({ lineCount: 13 }))).toBeNull();
+    expect(validateTaskRequest(dlg({ topic: { ko: '', en: '' } }))).toBeNull();
+    const p = buildChatDialoguePrompt(r as never);
+    expect(p).toContain('학습자(B): I go pilates maybe, 너무 피곤해');
+    expect(p).toContain('새 사실을 지어내지 않음');
+    expect(p).toContain('약 8줄');
+    const body = createBodyFor('gemini-4-hydrogen', r!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['title', 'situation', 'chunks', 'lines', 'notes']);
   });
 });
 

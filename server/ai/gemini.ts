@@ -10,7 +10,7 @@
  */
 
 import type { AiTaskRequest } from '../../src/types/aiApi.ts';
-import { buildDrillSetPrompt, DRILLSET_SCHEMA, buildDrillCheckPrompt, DRILLCHECK_SCHEMA, buildChatPrompt, CHAT_SCHEMA, buildNotesDialoguePrompt, NOTESDLG_SCHEMA, buildSituDialoguePrompt, SITUDLG_SCHEMA, buildSituCheckPrompt, SITUCHECK_SCHEMA, buildGamePrompt, GAME_SCHEMA, buildGameCheckPrompt, GAMECHECK_SLOT_SCHEMA, GAMECHECK_BOSS_SCHEMA, isTextLaneTask, buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
+import { buildDrillSetPrompt, DRILLSET_SCHEMA, buildDrillCheckPrompt, DRILLCHECK_SCHEMA, buildChatPrompt, CHAT_SCHEMA, buildNotesDialoguePrompt, NOTESDLG_SCHEMA, buildChatDialoguePrompt, buildSituDialoguePrompt, SITUDLG_SCHEMA, buildSituCheckPrompt, SITUCHECK_SCHEMA, buildGamePrompt, GAME_SCHEMA, buildGameCheckPrompt, GAMECHECK_SLOT_SCHEMA, GAMECHECK_BOSS_SCHEMA, isTextLaneTask, buildBmExamplesPrompt, BMEXAMPLES_SCHEMA, buildSentCheckPrompt, SENTCHECK_SCHEMA, buildAskPrompt, ASK_SCHEMA, buildDaySentencesPrompt, DAYSENTENCES_SCHEMA, buildPhrasesPrompt, PHRASES_SCHEMA, buildContentPrompt, buildDayPackPrompt, buildDialoguePrompt, buildPackPrompt, buildTextCreateBody, CONTENT_SCHEMA, DAYPACK_SCHEMA, DIALOGUE_SCHEMA, PACK_SCHEMA } from './tasks.ts';
 
 export const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
@@ -147,6 +147,7 @@ export function createBodyFor(model: string, input: AiTaskRequest) {
   if (input.task === 'gamecheck') return buildTextCreateBody(model, buildGameCheckPrompt(input), input.mode === 'slot' ? GAMECHECK_SLOT_SCHEMA : GAMECHECK_BOSS_SCHEMA, true);
   if (input.task === 'chat') return buildTextCreateBody(model, buildChatPrompt(input), CHAT_SCHEMA, true);
   if (input.task === 'notesdlg') return buildTextCreateBody(model, buildNotesDialoguePrompt(input), NOTESDLG_SCHEMA, true);
+  if (input.task === 'chatdlg') return buildTextCreateBody(model, buildChatDialoguePrompt(input), NOTESDLG_SCHEMA, true);
   if (input.task === 'situdlg') return buildTextCreateBody(model, buildSituDialoguePrompt(input), SITUDLG_SCHEMA, true);
   if (input.task === 'situcheck') return buildTextCreateBody(model, buildSituCheckPrompt(input), SITUCHECK_SCHEMA, true);
   if (input.task === 'drillset') return buildTextCreateBody(model, buildDrillSetPrompt(input), DRILLSET_SCHEMA, true);

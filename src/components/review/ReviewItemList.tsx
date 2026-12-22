@@ -122,6 +122,8 @@ function ReviewItemCard({ item: x, due, notes, confused }: { item: ReviewItem; d
   const toast = useToast();
   const confirm = useConfirm();
   const [busy, setBusy] = useState(false);
+  /** 다른 상황·실전 변형은 작은 버튼 뒤로 (화면을 가볍게) */
+  const [extra, setExtra] = useState(false);
   const note = x.sources.bookmarkIds.map((id) => notes[id]).find((n) => n && (n.chunks.length || n.examples.length));
   const others = x.chunks.filter((c) => c !== x.coreChunk);
 
@@ -229,19 +231,26 @@ function ReviewItemCard({ item: x, due, notes, confused }: { item: ReviewItem; d
           {x.masteryLevel !== MASTERY_MAX && ` · 다음 복습 ${reviewDateLabel(x.nextReviewDate)}`}
         </p>
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          <LinkButton to={`/review/situ/${encodeURIComponent(x.id)}`} size="sm" variant="soft" data-testid="ri-situ">
-            🎬 다른 상황에서 써 보기
-          </LinkButton>
-          <LinkButton to={`/drill?item=${encodeURIComponent(x.id)}`} size="sm" variant="soft" data-testid="ri-drill">
-            🎯 실전 변형
-          </LinkButton>
           <Button size="sm" variant={x.isBookmarked ? 'soft' : 'secondary'} disabled={busy} onClick={() => void toggleBookmark()} aria-pressed={x.isBookmarked} data-testid="ri-bookmark">
             {x.isBookmarked ? '📌 북마크 해제' : '📌 북마크'}
           </Button>
           <Button size="sm" variant="ghost" disabled={busy} onClick={() => void remove()} data-testid="ri-remove">
             지우기
           </Button>
+          <Button size="sm" variant="ghost" onClick={() => setExtra((v) => !v)} aria-expanded={extra} data-testid="ri-extra">
+            추가 훈련 {extra ? '▾' : '▸'}
+          </Button>
         </div>
+        {extra && (
+          <div className="flex flex-wrap gap-2" data-testid="ri-extra-panel">
+            <LinkButton to={`/review/situ/${encodeURIComponent(x.id)}`} size="sm" variant="soft" data-testid="ri-situ">
+              🎬 다른 상황에서 써 보기
+            </LinkButton>
+            <LinkButton to={`/drill?item=${encodeURIComponent(x.id)}`} size="sm" variant="soft" data-testid="ri-drill">
+              🎯 실전 변형
+            </LinkButton>
+          </div>
+        )}
       </Card>
     </li>
   );

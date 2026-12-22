@@ -215,13 +215,21 @@ export type AiGameCheckRequest =
   | { task: 'gamecheck'; mode: 'boss'; opener: string; openerKo: string; chunks: string[]; answer: string; promptVersion: string };
 
 /** 오늘의 수다 — 오늘 표현을 써 보는 짧은 영어 채팅 (친구 한마디마다 요청 1회, 가벼운 텍스트 모델) */
-export const AI_CHAT_PROMPT_VERSION = 'ch1';
-export const CHAT_LIMITS = { minChunks: 1, maxChunks: 6, chunkChars: 120, maxHistory: 8, textChars: 400, maxTurns: 4 } as const;
+export const AI_CHAT_PROMPT_VERSION = 'ch2';
+export const CHAT_LIMITS = { minChunks: 0, maxChunks: 6, chunkChars: 120, maxHistory: 8, textChars: 400, maxTurns: 4, topicChars: 200 } as const;
+
+/** 오늘의 주제 (앱 주제 풀) — ko: 주제, en: 친구의 첫 질문 */
+export interface ChatTopic {
+  ko: string;
+  en: string;
+}
 
 export interface AiChatRequest {
   task: 'chat';
-  /** 오늘의 표현 (상단 배지) */
+  /** 오늘의 표현 (예전 방식 · 주제 대화는 빈 배열) */
   chunks: string[];
+  /** 오늘의 주제 (주제 대화) — chunks가 비어 있으면 꼭 있어야 함 */
+  topic?: ChatTopic;
   /** 지금까지 대화 (friend = AI 친구, me = 학습자) */
   history: { role: 'friend' | 'me'; text: string }[];
   /** 이번에 학습자가 보낸 말 */
@@ -229,6 +237,22 @@ export interface AiChatRequest {
   /** 이번이 학습자의 몇 번째 말인지 (1부터) · 전체 몇 번까지인지 — 마지막이면 친구가 대화를 마무리 */
   turn: number;
   maxTurns: number;
+  promptVersion: string;
+}
+
+/**
+ * 수다 → 원어민 대화문 — 끝난 주제 대화(내 말 + 친구 말)를 원어민이 실제로 쓰는 A/B 대화문 + 한국어 + 핵심 Chunk로 다듬는다 (가벼운 텍스트 모델, 1회)
+ * 결과 형식은 notesdlg와 같다 (같은 저장 경로로 5단계 암기 대화문이 됨)
+ */
+export const AI_CHATDLG_PROMPT_VERSION = 'cd1';
+export const CHATDLG_LIMITS = { minMessages: 2, maxMessages: 10, textChars: 400, lineCount: 8, minLines: 6, maxLines: 12 } as const;
+
+export interface AiChatDialogueRequest {
+  task: 'chatdlg';
+  topic: ChatTopic;
+  /** 주제 대화 전체 (friend = AI 친구, me = 학습자) */
+  messages: { role: 'friend' | 'me'; text: string }[];
+  lineCount: number;
   promptVersion: string;
 }
 
@@ -363,7 +387,7 @@ export interface AiUsageResponse {
   text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

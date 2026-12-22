@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
-import { contentStore, repos } from '@/repositories';
+import { chatStore, contentStore, repos } from '@/repositories';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence } from '@/services/dialogueReview';
 import { useLiveData } from '@/hooks/useLiveData';
 import { loadDashboardStats, type DashboardStats } from '@/services/statsService';
@@ -12,7 +12,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Loading } from '@/components/ui/Loading';
 import { Toki, tokiProgress } from '@/components/brand/Toki';
 import { joinSegments } from '@/utils/text';
-import { weekdayKo } from '@/utils/date';
+import { toDateKey, weekdayKo } from '@/utils/date';
 import { STEP_NAMES } from '@/utils/labels';
 
 /**
@@ -82,6 +82,8 @@ export function DashboardPage() {
         </p>
       )}
 
+      <TodayChatCard />
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <TodayDialogueCard stats={stats} />
         <div className="flex flex-col gap-5">
@@ -96,6 +98,34 @@ export function DashboardPage() {
 }
 
 // ─────────────────────────────────────────────
+
+/** 핵심 루틴 — 오늘의 주제 대화 → 원어민 대화문 → 5단계 암기 */
+function TodayChatCard() {
+  const today = toDateKey(new Date());
+  const sessions = useLiveData(() => chatStore.list(), []);
+  const todays = (sessions ?? []).filter((s) => s.date === today);
+  const saved = todays.filter((s) => s.savedDialogueId);
+  const open = [...todays].reverse().find((s) => !s.savedDialogueId && s.messages.some((m) => m.role === 'me'));
+  return (
+    <Card className="flex flex-wrap items-center gap-4 border-brand/40 bg-brand-soft/40 p-5 sm:p-6" data-testid="home-chat">
+      <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand text-2xl" aria-hidden>
+        💬
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-lg font-extrabold">오늘의 수다 → 대화문 만들기</p>
+        <p className="text-sm text-muted">주제 하나로 AI 친구와 3번 주고받으면, 원어민 대화문으로 다듬어 5단계로 외워요.</p>
+        {saved.length > 0 && (
+          <p className="mt-1 text-sm font-semibold text-ok" data-testid="home-chat-done">
+            ✓ 오늘 대화문 {saved.length}개 만들었어요
+          </p>
+        )}
+      </div>
+      <LinkButton to="/chat" size="lg" data-testid="home-chat-open">
+        {open ? '이어서 하기' : saved.length ? '한 번 더' : '주제 고르기'}
+      </LinkButton>
+    </Card>
+  );
+}
 
 function TodayDialogueCard({ stats }: { stats: DashboardStats }) {
   const c = stats.continueDialogue;

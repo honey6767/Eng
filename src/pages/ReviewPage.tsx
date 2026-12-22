@@ -47,30 +47,6 @@ export function ReviewPage() {
         <SummaryTile label="보관함 전체" value={items.length} />
       </div>
 
-      <Card className="space-y-3 border-brand/40 bg-brand-soft/40 p-5" data-testid="review-game">
-        <div>
-          <p className="text-lg font-extrabold">🎮 오늘의 복습 게임</p>
-          <p className="text-sm text-muted">
-            대화문 스피드 체크 → 속마음 트리거 퀴즈(5초) → 핵심 Chunk 3연타 → AI 친구와 보스전. 통과하면 숙련도가 오르고 다음 복습일이 자동으로 정해져요.
-          </p>
-          <p className="mt-1 text-sm font-semibold" data-testid="review-game-counts">
-            오늘 대화문 {due.length}개 · 오늘 문장 {dueItems.length}개{dueItems.length < 3 && items.length > dueItems.length ? ' (부족하면 보관함 문장으로 채워요)' : ''}
-          </p>
-        </div>
-        {canPlay ? (
-          <LinkButton to="/review/game" size="lg" className="w-full" data-testid="review-game-start">
-            오늘의 복습 게임 시작
-          </LinkButton>
-        ) : (
-          <>
-            <Button size="lg" className="w-full" disabled data-testid="review-game-start">
-              오늘의 복습 게임 시작
-            </Button>
-            <p className="text-xs text-muted">대화문에서 영어를 드래그해 📌 북마크하거나, 암기할 때 ✗ 틀린 곳을 표시하면 게임을 시작할 수 있어요.</p>
-          </>
-        )}
-      </Card>
-
       <section>
         <SectionTitle action={<span className="text-sm text-muted">{due.length}개</span>}>오늘 복습할 대화문</SectionTitle>
         {due.length === 0 ? (
@@ -95,27 +71,9 @@ export function ReviewPage() {
         )}
       </section>
 
-      <section className="space-y-3">
-        <Card className="flex flex-wrap items-center gap-3 p-4">
-          <div className="min-w-0 flex-1">
-            <p className="font-bold">틀린 표현으로 실전 영작 5문제</p>
-            <p className="text-sm text-muted">많이 틀리고 아직 못 맞힌 표현부터 새 문장으로 나와요.</p>
-          </div>
-          {openMistakes > 0 ? (
-            <LinkButton to="/practice?from=box" size="sm" variant="secondary" data-testid="box-practice">
-              영작 시작
-            </LinkButton>
-          ) : (
-            <Button size="sm" disabled>
-              영작 시작
-            </Button>
-          )}
-        </Card>
-      </section>
-
       <section data-testid="review-items">
         <SectionTitle action={<span className="text-sm text-muted">{items.length}개</span>}>내 문장 보관함</SectionTitle>
-        <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요. ‘🎬 다른 상황에서 써 보기’로 표현을 새 상황의 빈 줄에 직접 써 보고 빨간 펜 첨삭을 받을 수 있어요.</p>
+        <p className="mb-3 text-sm text-muted">북마크한 문장과 틀린 문장이 한곳에 모여요. 같은 줄은 하나로 합쳐 📌 북마크와 🔥 틀린 횟수를 함께 보여 줘요.</p>
         {noExamples.length > 0 && <ExamplesMaker count={noExamples.length} />}
         <ReviewItemList items={items} />
       </section>
@@ -130,6 +88,52 @@ export function ReviewPage() {
           </Card>
         </section>
       )}
+
+      <details className="group" data-testid="extra-training">
+        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-3 text-sm font-bold text-muted hover:text-ink" data-testid="extra-training-toggle">
+          <span className="transition-transform group-open:rotate-90">▸</span> ➕ 추가 훈련 <span className="font-semibold text-subtle">· 복습 게임 · 실전 영작</span>
+        </summary>
+        <div className="mt-3 space-y-3">
+        <Card className="space-y-3 border-brand/40 bg-brand-soft/40 p-5" data-testid="review-game">
+          <div>
+            <p className="text-lg font-extrabold">🎮 오늘의 복습 게임</p>
+            <p className="text-sm text-muted">
+              대화문 스피드 체크 → 속마음 트리거 퀴즈(5초) → 핵심 Chunk 3연타 → AI 친구와 보스전. 통과하면 숙련도가 오르고 다음 복습일이 자동으로 정해져요.
+            </p>
+            <p className="mt-1 text-sm font-semibold" data-testid="review-game-counts">
+              오늘 대화문 {due.length}개 · 오늘 문장 {dueItems.length}개{dueItems.length < 3 && items.length > dueItems.length ? ' (부족하면 보관함 문장으로 채워요)' : ''}
+            </p>
+          </div>
+          {canPlay ? (
+            <LinkButton to="/review/game" size="lg" className="w-full" data-testid="review-game-start">
+              오늘의 복습 게임 시작
+            </LinkButton>
+          ) : (
+            <>
+              <Button size="lg" className="w-full" disabled data-testid="review-game-start">
+                오늘의 복습 게임 시작
+              </Button>
+              <p className="text-xs text-muted">대화문에서 영어를 드래그해 📌 북마크하거나, 암기할 때 ✗ 틀린 곳을 표시하면 게임을 시작할 수 있어요.</p>
+            </>
+          )}
+        </Card>
+          <Card className="flex flex-wrap items-center gap-3 p-4">
+            <div className="min-w-0 flex-1">
+              <p className="font-bold">틀린 표현으로 실전 영작 5문제</p>
+              <p className="text-sm text-muted">많이 틀리고 아직 못 맞힌 표현부터 새 문장으로 나와요.</p>
+            </div>
+            {openMistakes > 0 ? (
+              <LinkButton to="/practice?from=box" size="sm" variant="secondary" data-testid="box-practice">
+                영작 시작
+              </LinkButton>
+            ) : (
+              <Button size="sm" disabled>
+                영작 시작
+              </Button>
+            )}
+          </Card>
+        </div>
+      </details>
 
       <details className="group">
         <summary className="cursor-pointer text-sm font-bold text-muted">복습 간격 규칙 보기</summary>

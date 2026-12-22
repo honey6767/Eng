@@ -1,4 +1,5 @@
 import type { StudyDatabase } from '@/db/database';
+import type { Dialogue } from '@/types/models';
 
 /**
  * 오늘의 수다 기록 — appMeta 'chatSessions' 한 레코드에 수다 한 번(세션)씩 (DB 스키마 변경 없음 · 백업·동기화 포함)
@@ -41,6 +42,12 @@ export interface ChatSession {
   /** 지금까지 쓴 오늘의 표현 (배지 ✓) */
   used: string[];
   maxTurns: number;
+  /** 주제 대화 — 오늘의 주제 (예전 표현 배지 수다에는 없음) */
+  topic?: { id: string; ko: string; en: string };
+  /** 원어민 버전으로 다듬은 대화문 (아직 외우기에 저장 전) */
+  polished?: Dialogue | null;
+  /** '➕ 5단계 암기하기'로 외우기에 저장한 대화문 id */
+  savedDialogueId?: string | null;
   finishedAt: string | null;
   createdAt: string;
   updatedAt: string;

@@ -1,4 +1,4 @@
-import { AI_CHAT_PROMPT_VERSION, CHAT_LIMITS, type AiChatRequest } from '@/types/aiApi';
+import { AI_CHAT_PROMPT_VERSION, AI_CHATDLG_PROMPT_VERSION, CHAT_LIMITS, CHATDLG_LIMITS, type AiChatDialogueRequest, type AiChatRequest } from '@/types/aiApi';
 import type { ReviewItem } from '@/repositories/reviewItemStore';
 import type { ChatFeedback, ChatMessage, ChatNatural, ChatSession } from '@/repositories/chatStore';
 import type { Dialogue, StudyLog } from '@/types/models';
@@ -75,12 +75,13 @@ export function localReply(turn: number, maxTurns: number, unused: string[]): { 
 /** 앱이 바로 확인하는 표현 사용 (AI 판정과 별개 — 쓴 순간 배지 ✓) */
 export const usedIn = (text: string, chunks: string[]) => chunks.filter((c) => usesChunk(text, c));
 
-export function buildChatRequest(s: Pick<ChatSession, 'chunks' | 'messages' | 'maxTurns'>, message: string): AiChatRequest {
+export function buildChatRequest(s: Pick<ChatSession, 'chunks' | 'messages' | 'maxTurns' | 'topic'>, message: string): AiChatRequest {
   const L = CHAT_LIMITS;
   const turn = s.messages.filter((m) => m.role === 'me').length + 1;
   return {
     task: 'chat',
     chunks: s.chunks.slice(0, L.maxChunks).map((c) => c.slice(0, L.chunkChars)),
+    ...(s.topic ? { topic: { ko: s.topic.ko.slice(0, L.topicChars), en: s.topic.en.slice(0, L.topicChars) } } : {}),
     history: s.messages.slice(-L.maxHistory).map((m) => ({ role: m.role, text: m.text.slice(0, L.textChars) })),
     message: message.trim().slice(0, L.textChars),
     turn,
@@ -148,4 +149,23 @@ export function totals(sessions: ChatSession[]): { chats: number; stars: number;
     if (r.trophy && isFinished(s)) trophies++;
   }
   return { chats, stars, trophies };
+}
+
+/** 주제 없는 예전 수다를 다듬을 때 쓰는 주제 */
+export const DEFAULT_TOPIC = { ko: '오늘 하루 이야기', en: "How's your day going?" };
+
+/** 끝난 주제 대화 → 원어민 대화문 요청 (대화 전체를 한 번에) */
+export function buildChatDialogueRequest(s: Pick<ChatSession, 'messages' | 'topic'>): AiChatDialogueRequest {
+  const L = CHATDLG_LIMITS;
+  const topic = s.topic ?? DEFAULT_TOPIC;
+  return {
+    task: 'chatdlg',
+    topic: { ko: topic.ko.slice(0, CHAT_LIMITS.topicChars), en: topic.en.slice(0, CHAT_LIMITS.topicChars) },
+    messages: s.messages
+      .filter((m) => m.text.trim())
+      .slice(-L.maxMessages)
+      .map((m) => ({ role: m.role, text: m.text.trim().slice(0, L.textChars) })),
+    lineCount: L.lineCount,
+    promptVersion: AI_CHATDLG_PROMPT_VERSION,
+  };
 }

@@ -150,6 +150,7 @@ try {
 
   // ── 복습 탭 → 게임 시작 ──
   await page.goto(`${BASE}/review`);
+  await page.getByTestId('extra-training-toggle').tap();
   await page.getByTestId('review-game').waitFor();
   await page.waitForTimeout(500);
   const counts = await page.getByTestId('review-game-counts').innerText();

@@ -1,4 +1,7 @@
 import {
+  CHATDLG_LIMITS,
+  type AiChatDialogueRequest,
+  type ChatTopic,
   CONTENT_LIMITS,
   DAYPACK_LIMITS,
   DIALOGUE_LIMITS,
@@ -64,10 +67,10 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck' | 'drillset' | 'drillcheck';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck' | 'drillset' | 'drillcheck' | 'chatdlg';
 /** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
-export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck', 'drillset', 'drillcheck'] as const;
-export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck', 'drillset', 'drillcheck', 'chatdlg'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
 /** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
 export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
@@ -76,6 +79,13 @@ export const taskOf = (r: AiTaskRequest): TaskKind => r.task ?? 'extract';
 
 const str = (v: unknown, max: number, min = 1): v is string => typeof v === 'string' && v.trim().length >= min && v.length <= max;
 const REF = /^[A-Za-z0-9_:.-]{1,160}$/;
+
+/** 주제 { ko, en } 검사 — 잘못됐으면 null */
+function chatTopic(v: unknown): ChatTopic | null {
+  const t = v as Record<string, unknown> | null;
+  if (!t || typeof t !== 'object' || !str(t.ko, CHAT_LIMITS.topicChars) || !str(t.en, CHAT_LIMITS.topicChars, 0)) return null;
+  return { ko: t.ko, en: t.en };
+}
 
 export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -180,6 +190,8 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
   if (r.task === 'chat') {
     const L = CHAT_LIMITS;
     if (!Array.isArray(r.chunks) || r.chunks.length < L.minChunks || r.chunks.length > L.maxChunks || !r.chunks.every((c) => str(c, L.chunkChars))) return null;
+    const topic = r.topic === undefined ? undefined : chatTopic(r.topic);
+    if (topic === null || (!r.chunks.length && !topic)) return null;
     if (!Array.isArray(r.history) || r.history.length > L.maxHistory) return null;
     const history: AiChatRequest['history'] = [];
     for (const h of r.history as Record<string, unknown>[]) {
@@ -189,7 +201,20 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     if (!str(r.message, L.textChars, 2)) return null;
     if (!Number.isInteger(r.maxTurns) || (r.maxTurns as number) < 1 || (r.maxTurns as number) > L.maxTurns) return null;
     if (!Number.isInteger(r.turn) || (r.turn as number) < 1 || (r.turn as number) > (r.maxTurns as number)) return null;
-    return { task: 'chat', chunks: r.chunks as string[], history, message: r.message, turn: r.turn as number, maxTurns: r.maxTurns as number, promptVersion: r.promptVersion } satisfies AiChatRequest;
+    return { task: 'chat', chunks: r.chunks as string[], ...(topic ? { topic } : {}), history, message: r.message, turn: r.turn as number, maxTurns: r.maxTurns as number, promptVersion: r.promptVersion } satisfies AiChatRequest;
+  }
+  if (r.task === 'chatdlg') {
+    const L = CHATDLG_LIMITS;
+    const topic = chatTopic(r.topic);
+    if (!topic || !Array.isArray(r.messages) || r.messages.length < L.minMessages || r.messages.length > L.maxMessages) return null;
+    const messages: AiChatDialogueRequest['messages'] = [];
+    for (const m of r.messages as Record<string, unknown>[]) {
+      if (!m || (m.role !== 'friend' && m.role !== 'me') || !str(m.text, L.textChars)) return null;
+      messages.push({ role: m.role, text: m.text });
+    }
+    if (!messages.some((m) => m.role === 'me')) return null;
+    if (!Number.isInteger(r.lineCount) || (r.lineCount as number) < L.minLines || (r.lineCount as number) > L.maxLines) return null;
+    return { task: 'chatdlg', topic, messages, lineCount: r.lineCount as number, promptVersion: r.promptVersion } satisfies AiChatDialogueRequest;
   }
   if (r.task === 'notesdlg') {
     const L = NOTESDLG_LIMITS;
@@ -730,6 +755,7 @@ export const CHAT_SCHEMA = {
 export function buildChatPrompt(r: AiChatRequest): string {
   const log = r.history.map((h) => `${h.role === 'friend' ? '친구' : '학습자'}: ${h.text}`).join('\n');
   const last = r.turn >= r.maxTurns;
+  if (!r.chunks.length && r.topic) return buildTopicChatPrompt(r, log, last);
   return `당신은 한국인 영어 학습자와 가볍게 수다를 떠는 원어민 친구이자, 짧게 도와주는 튜터입니다.
 학습자는 오늘 배운 표현을 일상 대화에 써 보려고 합니다.
 
@@ -748,6 +774,48 @@ ${log || '(없음)'}
 - corrected: 학습자가 방금 한 말을 최소한으로 고친 문장 (고칠 곳이 없으면 빈 문자열)
 - tip_ko: 한국어 한 문장 — 잘한 점 또는 고칠 점 (어려운 문법 용어는 피함)
 - 학습자가 한국어로 말했으면 그 뜻을 영어로 어떻게 말하는지 corrected에 보여 주고 tip_ko에서 영어로 말해 보라고 격려합니다.`;
+}
+
+/** 주제 대화 — 규칙·미션 없이 주제로 가볍게 수다 (대답만, 첨삭 칸은 비워 둠) */
+function buildTopicChatPrompt(r: AiChatRequest, log: string, last: boolean): string {
+  return `당신은 한국인 영어 학습자와 가볍게 수다를 떠는 다정한 원어민 친구입니다. 학습자가 부담 없이 영어로 대화하도록 쉽고 짧게 말합니다.
+
+[오늘의 주제] ${r.topic!.ko}
+[지금까지 대화]
+${log || '(없음)'}
+[학습자가 방금 한 말] ${r.message}
+(학습자의 ${r.turn}번째 말 / 전체 ${r.maxTurns}번)
+
+규칙:
+- reply_en: 친구로서 자연스럽고 따뜻한 짧은 대답 (영어 1~2문장, 30단어 이하, 쉬운 일상 표현). 학습자의 영어를 고치거나 가르치지 않습니다.
+  ${last ? '이번이 마지막이므로 질문하지 말고 대화를 기분 좋게 마무리합니다.' : '대답 끝에 주제와 관련해 학습자가 쉽게 이어 말할 수 있는 질문을 하나 덧붙입니다.'}
+- 학습자가 한국어를 섞어 말해도 뜻을 이해하고 영어로 자연스럽게 대답합니다.
+- reply_ko: reply_en의 자연스러운 한국어 뜻
+- used_chunks: 빈 배열 / natural: ok / corrected: 빈 문자열 / tip_ko: 빈 문자열`;
+}
+
+// ─────────────────────────────────────────────
+// chatdlg — 끝난 주제 대화 → 원어민 A/B 대화문 (notesdlg와 같은 결과 형식)
+// ─────────────────────────────────────────────
+
+export function buildChatDialoguePrompt(r: AiChatDialogueRequest): string {
+  const log = r.messages.map((m) => `${m.role === 'friend' ? '친구(A)' : '학습자(B)'}: ${m.text}`).join('\n');
+  return `당신은 한국인 학습자를 위한 영어 회화 교재 작가입니다. 아래는 학습자(B)가 AI 친구(A)와 영어로 나눈 짧은 수다입니다. 학습자의 말에는 틀리거나 어색한 영어, 한국어가 섞여 있을 수 있습니다.
+
+[주제] ${r.topic.ko}
+[수다 기록]
+${log}
+
+할 일: 이 수다를 원어민 친구끼리 평소에 실제로 주고받는 가장 자연스러운 A/B 대화문으로 다시 씁니다. 학습자가 이 대화문을 통째로 외웁니다.
+1) lines: 약 ${r.lineCount}줄. A(친구)와 B(학습자)가 번갈아 말합니다.
+   - B의 줄에는 학습자가 말하려던 내용·사실·감정을 그대로 살립니다(새 사실을 지어내지 않음). 틀린 문법·어색한 표현·한국어는 원어민이 쓰는 표현으로 바꿉니다.
+   - 대화가 자연스럽게 이어지도록 짧은 맞장구·되묻기 줄을 더해도 됩니다. 한 줄은 1~2문장, 쉬운 일상 표현.
+   - ko: 그 줄의 자연스러운 한국어 번역
+   - chunks: 그 줄에 들어간 핵심 Chunk. text는 아래 chunks의 text 그대로, usedAs는 대사에 실제로 나온 글자 그대로(시제·인칭이 바뀐 형태 포함)
+2) chunks: 이 대화문에서 외워 두면 다른 대화에도 바로 쓸 수 있는 원어민 덩어리 표현 3~6개 (대사에 실제로 들어간 것만).
+   - text는 기본형(예: end up ~ing, I was planning to ~, call it a day). 한 단어짜리 흔한 단어는 뺍니다.
+   - meaningKo: 짧은 한국어 뜻 / nuance: 언제·어떤 느낌으로 쓰는지 한국어 1문장 / example: 대화문과 다른 상황의 짧은 예문(en, ko)
+3) title: 한국어 짧은 제목(20자 이내) / situation: 한국어 상황 설명 1문장 / notes: 한국어 한 문장 — 학습자가 한 말에서 가장 크게 바꾼 점`;
 }
 
 // ─────────────────────────────────────────────

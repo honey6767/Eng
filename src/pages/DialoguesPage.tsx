@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useState } from 'react';
 import { repos } from '@/repositories';
 import { useLiveData } from '@/hooks/useLiveData';
@@ -11,10 +11,25 @@ import { FavoriteButton } from '@/components/ui/FavoriteButton';
 import { LinkButton } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { EmptyState } from '@/components/ui/EmptyState';
-import type { DialogueKind } from '@/types/models';
+import type { Dialogue } from '@/types/models';
+
+/** 탭 — Day 대화문 · 여러 Day 조합 · 수다 대화문(오늘의 수다를 다듬어 저장한 것) */
+type Tab = 'original' | 'combined' | 'chat';
+const TABS: [Tab, string][] = [
+  ['chat', '수다 대화문'],
+  ['original', 'Day 대화문'],
+  ['combined', '여러 Day 조합'],
+];
+const inTab = (d: Dialogue, t: Tab) => (t === 'chat' ? d.origin === 'chat' : d.kind === t && d.origin !== 'chat');
 
 export function DialoguesPage() {
-  const [kind, setKind] = useState<DialogueKind>('original');
+  const [params, setParams] = useSearchParams();
+  const fromUrl = params.get('tab');
+  const [picked, setKindState] = useState<Tab | null>(fromUrl === 'chat' || fromUrl === 'combined' || fromUrl === 'original' ? fromUrl : null);
+  const setKind = (k: Tab) => {
+    setKindState(k);
+    setParams({ tab: k }, { replace: true });
+  };
   const toast = useToast();
   const data = useLiveData(async () => {
     const [dialogues, progress, videos] = await Promise.all([
@@ -26,35 +41,46 @@ export function DialoguesPage() {
   }, []);
 
   if (!data) return <Loading />;
+  // 처음 열면: 수다 대화문이 있으면 그 탭 (핵심 루틴), 없으면 Day 대화문
+  const kind: Tab = picked ?? (data.dialogues.some((d) => d.origin === 'chat') ? 'chat' : 'original');
   const progressById = new Map(data.progress.map((p) => [p.dialogueId, p]));
   const videoById = new Map(data.videos.map((v) => [v.id, v]));
-  const rows = data.dialogues.filter((d) => d.kind === kind);
+  const rows = data.dialogues.filter((d) => inTab(d, kind));
+  // 수다 대화문은 최근 것부터 (매일 쌓이는 누적 목록)
+  if (kind === 'chat') rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
   return (
     <div>
       <PageHeader title="외우기" description="대화문 하나를 통째로 외워요. 한 단계씩만 해도 충분해요." />
 
       <div className="mb-4 flex gap-1.5" role="tablist" aria-label="대화문 종류">
-        {(
-          [
-            ['original', 'Day 대화문'],
-            ['combined', '여러 Day 조합'],
-          ] as const
-        ).map(([k, label]) => (
+        {TABS.map(([k, label]) => (
           <button
             key={k}
             role="tab"
             aria-selected={kind === k}
             onClick={() => setKind(k)}
+            data-testid={`tab-${k}`}
             className={`h-9 rounded-full px-3.5 text-sm font-semibold transition-colors ${
               kind === k ? 'bg-ink text-white' : 'border border-line bg-surface text-muted hover:text-ink'
             }`}
           >
-            {label} <span className="opacity-70">{data.dialogues.filter((d) => d.kind === k).length}</span>
+            {label} <span className="opacity-70">{data.dialogues.filter((d) => inTab(d, k)).length}</span>
           </button>
         ))}
       </div>
 
+      {kind === 'chat' && (
+        <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4" data-testid="chat-cta-dialogues">
+          <div className="min-w-0">
+            <p className="font-bold">💬 오늘의 수다로 새 대화문 만들기</p>
+            <p className="text-sm text-muted">주제를 골라 AI 친구와 3번 주고받으면 원어민 대화문으로 다듬어 여기에 쌓여요.</p>
+          </div>
+          <LinkButton to="/chat" size="sm">
+            수다 시작
+          </LinkButton>
+        </Card>
+      )}
       {kind === 'combined' && (
         <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4" data-testid="combine-cta">
           <div className="min-w-0">
@@ -80,7 +106,7 @@ export function DialoguesPage() {
 
       {rows.length === 0 ? (
         <Card>
-          <EmptyState icon="chat" title="대화문이 없어요" />
+          <EmptyState icon="chat" title={kind === 'chat' ? '아직 수다 대화문이 없어요' : '대화문이 없어요'} />
         </Card>
       ) : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
@@ -89,7 +115,7 @@ export function DialoguesPage() {
             const video = d.videoId ? videoById.get(d.videoId) : undefined;
             const keyCount = d.lines.flatMap((l) => l.segments).filter((s) => s.kind === 'key').length;
             return (
-              <li key={d.id} className="min-w-0">
+              <li key={d.id} className="min-w-0" data-testid="dialogue-row" data-origin={d.origin ?? ''}>
                 <Link to={`/dialogues/${d.id}`} className="block h-full">
                   <Card className="flex h-full flex-col p-4 transition-colors hover:border-line-strong">
                     <div className="flex items-start gap-2">
@@ -104,6 +130,7 @@ export function DialoguesPage() {
                           )}
                           {d.isSample && <Badge>샘플</Badge>}
                           {d.origin === 'notes' && <Badge tone="info">표현 모음</Badge>}
+                          {d.origin === 'chat' && <Badge tone="brand">{d.createdAt.slice(5, 10).replace('-', '/')} 수다</Badge>}
                         </div>
                         <p className="mt-1.5 font-bold">{d.title}</p>
                       </div>

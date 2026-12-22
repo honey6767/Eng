@@ -160,6 +160,7 @@ try {
   // ── 3. 다른 상황 대화문 완성 ──
   const card = page.getByTestId('ri-card').first();
   const core0 = await card.getByTestId('ri-core').innerText();
+  await card.getByTestId('ri-extra').tap();
   await card.getByTestId('ri-situ').tap();
   await page.getByTestId('situ-page').waitFor();
   check('복습 카드 → 다른 상황 대화문 화면 · 연습할 표현 표시', (await page.getByTestId('situ-chunk').innerText()) === core0, core0);

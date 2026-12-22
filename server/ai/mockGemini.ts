@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest, AiDrillSetRequest, AiDrillCheckRequest } from '../../src/types/aiApi.ts';
+import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest, AiDrillSetRequest, AiDrillCheckRequest, AiChatDialogueRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -245,6 +245,25 @@ export function mockNotesDialogue(r: AiNotesDialogueRequest) {
   return { title: '[가짜] 표현 모음 대화', situation: r.situationHint || '퇴근 후 친구와의 대화', chunks, lines, notes: `표현 ${picked.length}개를 넣었어요.` };
 }
 
+/** 가짜 수다 → 원어민 대화문 — 학습자 말을 B 줄로, 고정 Chunk 3개를 넣는다 */
+export function mockChatDialogue(r: AiChatDialogueRequest) {
+  const mine = r.messages.filter((m) => m.role === 'me').map((m) => m.text.replace(/\[[^\]]*\]/g, '').trim());
+  const chunks = [
+    { text: 'call it a day', meaningKo: '그만 마무리하다', nuance: '하던 일을 오늘은 여기까지 할 때', example: { en: "Let's call it a day.", ko: '오늘은 여기까지 하자.' } },
+    { text: 'be up for ~', meaningKo: '~할 마음이 있다', nuance: '제안에 응할 때 가볍게', example: { en: "I'm up for pizza.", ko: '피자 좋아.' } },
+    { text: 'end up ~ing', meaningKo: '결국 ~하게 되다', nuance: '계획과 다르게 흘러간 결과', example: { en: 'I ended up staying home.', ko: '결국 집에 있었어.' } },
+  ];
+  const lines = [
+    { speaker: 'A', en: r.topic.en || 'Hey, how was your day?', ko: `[친구] ${r.topic.ko}`, chunks: [] as { text: string; usedAs: string }[] },
+    { speaker: 'B', en: `Honestly, I was ready to call it a day. ${mine[0] ?? ''}`.trim(), ko: '솔직히 오늘은 그만 마무리하고 싶었어.', chunks: [{ text: 'call it a day', usedAs: 'call it a day' }] },
+    { speaker: 'A', en: 'Ha, I feel you. Are you up for a walk later?', ko: '하하, 알지. 이따 산책 갈래?', chunks: [{ text: 'be up for ~', usedAs: 'up for a walk' }] },
+    { speaker: 'B', en: `Maybe! Last time I ended up sleeping on the couch. ${mine[1] ?? ''}`.trim(), ko: '아마도! 지난번엔 결국 소파에서 잠들었거든.', chunks: [{ text: 'end up ~ing', usedAs: 'ended up sleeping' }] },
+    { speaker: 'A', en: 'Haha, that happens to everyone.', ko: '하하, 다들 그래.', chunks: [] },
+    { speaker: 'B', en: `${mine[2] ?? 'Okay, let us go together.'}`, ko: '[나] 마지막 말', chunks: [] },
+  ];
+  return { title: '[가짜] 수다 대화문', situation: `[가짜] ${r.topic.ko}`, chunks, lines, notes: '[가짜] 학습자 말을 자연스럽게 다듬었어요.' };
+}
+
 /** 가짜 다른 상황 대화 — 3번째 줄(0부터 2)이 빈칸 */
 export function mockSituDialogue(r: AiSituDialogueRequest) {
   const c = cleanChunk(r.chunk);
@@ -397,6 +416,12 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
         const out = input.task === 'notesdlg' ? mockNotesDialogue(input) : input.task === 'situdlg' ? mockSituDialogue(input) : mockSituCheck(input);
         return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 500, outputTokens: 400, videoTokens: null } };
+      }
+      if (input.task === 'chatdlg') {
+        // 학습자 말에 '[한도]'가 있으면 429 (다듬기를 못 했을 때 확인용)
+        createCalls.push('chatdlg');
+        if (input.messages.some((m) => m.text.includes('[다듬기한도]'))) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        return { kind: 'completed', text: JSON.stringify(mockChatDialogue(input)), model: 'gemini-4-hydrogen', usage: { inputTokens: 500, outputTokens: 400, videoTokens: null } };
       }
       if (input.task === 'drillset' || input.task === 'drillcheck') {
         // '[한도]'가 든 표현(세트)·답(채점)이면 429 (앱 기본 미션·앱 확인으로 이어 가는지 확인용)

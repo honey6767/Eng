@@ -245,10 +245,11 @@ try {
 
   // ── 2. 복습 화면: 예전 '오늘의 아웃풋 복습'(역할극·내 문장·섞어 풀기)은 '오늘의 복습 게임'으로 바뀜 ──
   await page.goto(`${BASE}/review`);
+  await page.getByTestId('extra-training-toggle').tap();
   const gameCard = page.getByTestId('review-game');
   await gameCard.waitFor();
   await page.waitForTimeout(600);
-  check('복습 탭 위에 [오늘의 복습 게임 시작] · 예전 아웃풋 복습 방식 카드는 없음', (await page.getByTestId('review-game-start').innerText()).includes('오늘의 복습 게임 시작') && (await page.getByTestId('review-bookmarks').count()) === 0 && !(await page.locator('main').innerText()).includes('오늘의 아웃풋 복습'), (await gameCard.innerText()).replace(/\n/g, ' / ').slice(0, 120));
+  check('복습 탭 ‘추가 훈련’ 안에 [오늘의 복습 게임 시작] · 예전 아웃풋 복습 방식 카드는 없음', (await page.getByTestId('review-game-start').innerText()).includes('오늘의 복습 게임 시작') && (await page.getByTestId('review-bookmarks').count()) === 0 && !(await page.locator('main').innerText()).includes('오늘의 아웃풋 복습'), (await gameCard.innerText()).replace(/\n/g, ' / ').slice(0, 120));
   await page.goto(`${BASE}/bookmarks`);
   await page.waitForTimeout(400);
   check('예전 북마크 문장 주소 → 복습 탭의 ‘기억하고 싶은 표현’', page.url().endsWith('/review?filter=bookmark'), page.url());

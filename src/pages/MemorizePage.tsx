@@ -376,39 +376,19 @@ export function MemorizePage() {
       </Card>
 
       {(progress?.highestCompletedStep ?? 0) >= 5 && (
-        <Card className="flex flex-wrap items-center gap-3 border-key-ink/40 bg-key/30 p-4" data-testid="drill-cta">
-          <div className="min-w-0 flex-1">
-            <p className="font-extrabold">
-              🎯 핵심 청크로 실전 변형 마무리하기
-              {drillDone && (
-                <Badge tone="ok" className="ml-2">
-                  <span data-testid="drill-done-badge">오늘 완료</span>
-                </Badge>
-              )}
-            </p>
-            <p className="text-sm text-muted">오늘의 핵심 표현 1~2개로 친구와 4턴 대화 — 시제·문장 형태를 바꿔 말하고, 연결고리로 두 문장을 이어요.</p>
-          </div>
-          <LinkButton to={`/drill?dialogue=${encodeURIComponent(dialogue.id)}`} data-testid="drill-open">
-            {drillDone ? '한 번 더' : '마무리 훈련'}
+        <p className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 text-center text-sm text-muted" data-testid="finish-practice">
+          <span className="font-semibold">➕ 추가 훈련</span>
+          {drillDone && (
+            <Badge tone="ok" className="mr-1">
+              <span data-testid="drill-done-badge">실전 변형 오늘 완료</span>
+            </Badge>
+          )}
+          <LinkButton to={`/drill?dialogue=${encodeURIComponent(dialogue.id)}`} size="sm" variant="ghost" data-testid="drill-open">
+            🎯 실전 변형
           </LinkButton>
-        </Card>
-      )}
-
-      {(progress?.highestCompletedStep ?? 0) >= 5 ? (
-        <Card className="flex flex-wrap items-center gap-3 border-brand/40 bg-brand-soft/50 p-4" data-testid="finish-practice">
-          <div className="min-w-0 flex-1">
-            <p className="font-extrabold">🎯 마무리 · 실전 영작 5문제</p>
-            <p className="text-sm text-muted">이 대화문의 패턴으로 새 문장을 영어로 써 봐요. 틀렸던 표현이 먼저 나와요.</p>
-          </div>
-          <LinkButton to={`/practice?dialogue=${dialogue.id}`} data-testid="start-practice">
-            영작 시작
-          </LinkButton>
-        </Card>
-      ) : (
-        <p className="text-center text-sm text-muted">
-          5단계를 마치면 <b>실전 영작 5문제</b>로 마무리해요 ·{' '}
-          <LinkButton to={`/practice?dialogue=${dialogue.id}`} size="sm" variant="ghost" data-testid="start-practice-early">
-            미리 해 보기
+          ·
+          <LinkButton to={`/practice?dialogue=${dialogue.id}`} size="sm" variant="ghost" data-testid="start-practice">
+            ✍️ 실전 영작 5문제
           </LinkButton>
         </p>
       )}

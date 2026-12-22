@@ -111,7 +111,7 @@ try {
   await page.getByTestId('memorize-page').waitFor();
   const dialogueUrl = page.url();
 
-  check('5단계를 마치기 전에는 마무리 훈련 카드 없음', (await page.getByTestId('drill-cta').count()) === 0);
+  check('5단계를 마치기 전에는 추가 훈련 줄 없음', (await page.getByTestId('finish-practice').count()) === 0);
   // 2단계에서 틀린 표현 하나 표시 (보관함 카드도 생김)
   await page.getByTestId('step-2').tap();
   await page.getByTestId('reveal-all').tap();
@@ -123,9 +123,8 @@ try {
     await page.getByTestId('rate-easy').tap();
     await page.waitForTimeout(250);
   }
-  await page.getByTestId('drill-cta').waitFor({ timeout: 5000 });
-  check('5단계 완료 → 🎯 핵심 청크로 실전 변형 마무리하기 카드', (await page.getByTestId('drill-cta').innerText()).includes('핵심 청크로 실전 변형 마무리하기') && (await page.getByTestId('drill-done-badge').count()) === 0);
-  check('기존 실전 영작 카드도 그대로', (await page.getByTestId('finish-practice').count()) === 1);
+  await page.getByTestId('finish-practice').waitFor({ timeout: 5000 });
+  check('5단계 완료 → 작은 ‘➕ 추가 훈련’ 줄: 🎯 실전 변형 · ✍️ 실전 영작', (await page.getByTestId('finish-practice').innerText()).includes('추가 훈련') && (await page.getByTestId('drill-open').innerText()).includes('실전 변형') && (await page.getByTestId('start-practice').innerText()).includes('실전 영작') && (await page.getByTestId('drill-done-badge').count()) === 0);
   await page.screenshot({ path: `${SHOTS}/drill-01-cta.png` });
 
   // ── 훈련 (AI) ──
@@ -170,13 +169,14 @@ try {
   check('새로고침해도 오늘 훈련 결과·도장 그대로 (AI 다시 안 부름)', aiTasks.filter((t) => t.startsWith('drill')).length === 2);
   await page.goto(dialogueUrl);
   await page.getByTestId('drill-done-badge').waitFor({ timeout: 5000 });
-  check('암기 화면 카드에 ‘오늘 완료’', (await page.getByTestId('drill-open').innerText()).includes('한 번 더'));
+  check('암기 화면 추가 훈련 줄에 ‘실전 변형 오늘 완료’', (await page.getByTestId('drill-done-badge').innerText()).includes('오늘 완료'));
 
   // ── 복습 보관함 카드에서 ──
   await page.goto(`${BASE}/review`);
   await page.getByTestId('ri-card').first().waitFor();
   const card = page.getByTestId('ri-card').first();
   const core = await card.getByTestId('ri-core').innerText();
+  await card.getByTestId('ri-extra').tap();
   await card.getByTestId('ri-drill').tap();
   await page.getByTestId('drill-page').waitFor();
   await page.getByTestId('drill-chunk-option').first().waitFor();
