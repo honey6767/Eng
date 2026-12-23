@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { fetchAiUsage } from '@/services/integrations/aiClient';
 import { isFinished, loadChat, myTurns, polishChat, saveChatDialogue, sendChat, startTopicChat, topicsFor, type Topic } from '@/services/chat';
 import type { ChatMessage, ChatSession } from '@/repositories/chatStore';
 import type { AiUsageResponse } from '@/types/aiApi';
-import type { Dialogue } from '@/types/models';
+import { DialoguePreview } from '@/components/chat/DialoguePreview';
+import { PoolPanel } from '@/components/chat/PoolPanel';
 import { toDateKey } from '@/utils/date';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -21,6 +22,8 @@ import { Loading } from '@/components/ui/Loading';
  */
 export function ChatPage() {
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const mode: 'topic' | 'pool' = params.get('mode') === 'pool' ? 'pool' : 'topic';
   const today = toDateKey(new Date());
   const [sessions, setSessions] = useState<ChatSession[] | null>(null);
   const [session, setSession] = useState<ChatSession | null>(null);
@@ -120,9 +123,32 @@ export function ChatPage() {
 
   return (
     <div className="space-y-4" data-testid="chat-page">
-      <PageHeader title="오늘의 수다" description="주제를 골라 AI 친구와 영어로 3번 주고받으면, 원어민 대화문으로 다듬어 5단계로 외워요." />
+      <PageHeader title="오늘의 수다" description="주제를 골라 AI 친구와 영어로 3번 주고받거나, 내가 모은 표현으로 대화문을 만들어 5단계로 외워요." />
 
-      {!session ? (
+      <div className="flex gap-1.5" role="tablist" data-testid="chat-modes">
+        {(
+          [
+            ['topic', '💬 주제 수다'],
+            ['pool', '🧩 내 표현으로'],
+          ] as const
+        ).map(([k, label]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={mode === k}
+            onClick={() => setParams(k === 'pool' ? { mode: 'pool' } : {}, { replace: true })}
+            className={`h-10 rounded-full px-4 text-sm font-bold transition-colors ${mode === k ? 'bg-ink text-white' : 'border border-line bg-surface text-muted hover:text-ink'}`}
+            data-testid={`chat-mode-${k}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'pool' ? (
+        <PoolPanel />
+      ) : !session ? (
         <Card className="space-y-4 p-5" data-testid="chat-topics">
           <div>
             <p className="font-extrabold">오늘의 주제</p>
@@ -222,7 +248,7 @@ export function ChatPage() {
                   </Button>
                 </div>
               )}
-              {session.polished && <Polished d={session.polished} />}
+              {session.polished && <DialoguePreview d={session.polished} />}
               {session.polished &&
                 (session.savedDialogueId ? (
                   <LinkButton to={`/dialogues/${encodeURIComponent(session.savedDialogueId)}/memorize`} size="xl" className="w-full" data-testid="chat-open-memorize">
@@ -271,50 +297,6 @@ function Bubble({ m }: { m: ChatMessage }) {
   return (
     <div className="ml-auto max-w-[85%] rounded-2xl rounded-tr-md bg-brand-soft px-4 py-3" data-testid="chat-msg" data-role="me">
       <p className="en text-[16px]">{m.text}</p>
-    </div>
-  );
-}
-
-/** 원어민 버전 대화문 미리 보기 — 핵심 Chunk는 노란 표시 */
-function Polished({ d }: { d: Dialogue }) {
-  return (
-    <div className="space-y-3 rounded-2xl border-2 border-brand/30 bg-brand-soft/20 p-4" data-testid="chat-polished">
-      <div>
-        <p className="text-xs font-bold text-brand">✨ 원어민 버전</p>
-        <p className="text-lg font-extrabold" data-testid="chat-polished-title">
-          {d.title}
-        </p>
-        {d.situation && <p className="text-sm text-muted">{d.situation}</p>}
-      </div>
-      <ol className="space-y-2.5" data-testid="chat-polished-lines">
-        {d.lines.map((l) => (
-          <li key={l.id} className="flex items-start gap-2.5">
-            <span className={`mt-0.5 grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold text-white ${l.speaker === 'A' ? 'bg-ink/80' : 'bg-brand'}`}>{l.speaker === 'A' ? '친' : '나'}</span>
-            <div className="min-w-0">
-              <p className="en text-[16px] leading-relaxed">
-                {l.segments.map((s, i) => (
-                  <span key={i} className={s.kind === 'key' ? 'rounded bg-key px-0.5 font-semibold text-key-ink' : ''}>
-                    {i > 0 && !/^[.,!?;:]/.test(s.text) ? ' ' : ''}
-                    {s.text}
-                  </span>
-                ))}
-              </p>
-              <p className="text-sm text-muted">{l.korean}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
-      <div className="space-y-1.5" data-testid="chat-polished-chunks">
-        <p className="text-xs font-bold text-subtle">핵심 표현 {d.chunkUsages?.length ?? 0}개</p>
-        <ul className="flex flex-wrap gap-1.5">
-          {(d.chunkUsages ?? []).map((u) => (
-            <li key={u.learningItemId} className="rounded-full bg-key px-3 py-1 text-sm">
-              <span className="en font-semibold text-key-ink">{u.text}</span>
-              {u.meaningInContext && <span className="ml-1 text-muted">{u.meaningInContext}</span>}
-            </li>
-          ))}
-        </ul>
-      </div>
     </div>
   );
 }

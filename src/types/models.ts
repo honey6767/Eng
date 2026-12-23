@@ -317,11 +317,14 @@ export interface Dialogue extends BaseRecord {
   aiRequestId?: string;
   /** notes = '표현 모음으로 대화문 만들기'로 만든 대화문 (붙여 넣은 메모에서 고른 표현) */
   /** chat = '오늘의 수다'를 원어민 표현으로 다듬은 대화문 (외우기 › 수다 대화문 탭) */
-  origin?: 'notes' | 'chat';
+  /** pool = 내 표현 풀(내 청크·북마크·틀린 표현)에서 고른 표현으로 만든 대화문 (수다 대화문 탭) */
+  origin?: 'notes' | 'chat' | 'pool';
   /** origin=notes — 붙여 넣은 메모 원문 (다시 만들 때 쓰도록 보관) */
   sourceNotes?: string;
   /** origin=chat — 다듬은 수다 기록(chatSessions)의 id */
   sourceChatId?: string;
+  /** origin=pool — 고른 표현 (영어) */
+  sourceExpressions?: string[];
   /** 빈칸 암기 자료 (AI 없이 기기에서 계산) */
   blankPlan?: BlankPlan;
   /**

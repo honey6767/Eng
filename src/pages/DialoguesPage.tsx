@@ -20,7 +20,8 @@ const TABS: [Tab, string][] = [
   ['original', 'Day 대화문'],
   ['combined', '여러 Day 조합'],
 ];
-const inTab = (d: Dialogue, t: Tab) => (t === 'chat' ? d.origin === 'chat' : d.kind === t && d.origin !== 'chat');
+const isChatTab = (d: Dialogue) => d.origin === 'chat' || d.origin === 'pool';
+const inTab = (d: Dialogue, t: Tab) => (t === 'chat' ? isChatTab(d) : d.kind === t && !isChatTab(d));
 
 export function DialoguesPage() {
   const [params, setParams] = useSearchParams();
@@ -42,7 +43,7 @@ export function DialoguesPage() {
 
   if (!data) return <Loading />;
   // 처음 열면: 수다 대화문이 있으면 그 탭 (핵심 루틴), 없으면 Day 대화문
-  const kind: Tab = picked ?? (data.dialogues.some((d) => d.origin === 'chat') ? 'chat' : 'original');
+  const kind: Tab = picked ?? (data.dialogues.some(isChatTab) ? 'chat' : 'original');
   const progressById = new Map(data.progress.map((p) => [p.dialogueId, p]));
   const videoById = new Map(data.videos.map((v) => [v.id, v]));
   const rows = data.dialogues.filter((d) => inTab(d, kind));
@@ -74,11 +75,16 @@ export function DialoguesPage() {
         <Card className="mb-4 flex flex-wrap items-center justify-between gap-3 p-4" data-testid="chat-cta-dialogues">
           <div className="min-w-0">
             <p className="font-bold">💬 오늘의 수다로 새 대화문 만들기</p>
-            <p className="text-sm text-muted">주제를 골라 AI 친구와 3번 주고받으면 원어민 대화문으로 다듬어 여기에 쌓여요.</p>
+            <p className="text-sm text-muted">주제 수다를 다듬은 대화문과, 내 표현(내 청크·북마크·틀린 표현)으로 만든 대화문이 여기에 쌓여요.</p>
           </div>
-          <LinkButton to="/chat" size="sm">
-            수다 시작
-          </LinkButton>
+          <div className="flex flex-wrap gap-2">
+            <LinkButton to="/chat" size="sm">
+              수다 시작
+            </LinkButton>
+            <LinkButton to="/chat?mode=pool" size="sm" variant="secondary" data-testid="pool-cta-dialogues">
+              🧩 내 표현으로
+            </LinkButton>
+          </div>
         </Card>
       )}
       {kind === 'combined' && (
@@ -131,6 +137,7 @@ export function DialoguesPage() {
                           {d.isSample && <Badge>샘플</Badge>}
                           {d.origin === 'notes' && <Badge tone="info">표현 모음</Badge>}
                           {d.origin === 'chat' && <Badge tone="brand">{d.createdAt.slice(5, 10).replace('-', '/')} 수다</Badge>}
+                          {d.origin === 'pool' && <Badge tone="peach">{d.createdAt.slice(5, 10).replace('-', '/')} 내 표현</Badge>}
                         </div>
                         <p className="mt-1.5 font-bold">{d.title}</p>
                       </div>

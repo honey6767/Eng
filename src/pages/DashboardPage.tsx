@@ -120,9 +120,14 @@ function TodayChatCard() {
           </p>
         )}
       </div>
-      <LinkButton to="/chat" size="lg" data-testid="home-chat-open">
-        {open ? '이어서 하기' : saved.length ? '한 번 더' : '주제 고르기'}
-      </LinkButton>
+      <div className="flex flex-wrap gap-2">
+        <LinkButton to="/chat" size="lg" data-testid="home-chat-open">
+          {open ? '이어서 하기' : saved.length ? '한 번 더' : '주제 고르기'}
+        </LinkButton>
+        <LinkButton to="/chat?mode=pool" size="lg" variant="secondary" data-testid="home-pool-open">
+          🧩 내 표현으로
+        </LinkButton>
+      </div>
     </Card>
   );
 }

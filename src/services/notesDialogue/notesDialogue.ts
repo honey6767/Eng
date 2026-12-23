@@ -43,7 +43,14 @@ export interface FromChat {
   chatId: string;
 }
 
-export function buildNotesDialogue(text: string, req: Pick<AiNotesDialogueRequest, 'notes'>, requestId: string, now: string, fromChat?: FromChat): NotesBuild {
+/** origin=pool — 내 표현 풀에서 고른 표현으로 만든 대화문 */
+export interface FromPool {
+  pool: string[];
+}
+
+export function buildNotesDialogue(text: string, req: Pick<AiNotesDialogueRequest, 'notes'>, requestId: string, now: string, from?: FromChat | FromPool): NotesBuild {
+  const fromChat = from && 'chatId' in from ? from : undefined;
+  const fromPool = from && 'pool' in from ? from : undefined;
   let raw: Record<string, unknown>;
   try {
     raw = JSON.parse(text);
@@ -64,7 +71,7 @@ export function buildNotesDialogue(text: string, req: Pick<AiNotesDialogueReques
     .filter((l) => l.en)
     .slice(0, NOTESDLG_LIMITS.maxLines + 4);
   if (rawLines.length < 2) return { ok: false, error: '대화 줄이 너무 적어요. 다시 만들어 주세요.' };
-  if (!rawChunks.length) return { ok: false, error: fromChat ? '핵심 표현을 찾지 못했어요. 다시 다듬어 주세요.' : '메모에서 핵심 표현을 찾지 못했어요. 표현을 더 붙여 넣어 주세요.' };
+  if (!rawChunks.length) return { ok: false, error: fromChat ? '핵심 표현을 찾지 못했어요. 다시 다듬어 주세요.' : fromPool ? '고른 표현을 대화에 넣지 못했어요. 다시 만들어 주세요.' : '메모에서 핵심 표현을 찾지 못했어요. 표현을 더 붙여 넣어 주세요.' };
 
   // Chunk마다 대사에서 실제로 나온 형태(usedAs)를 찾는다 — AI가 알려 준 형태 → 기본형 후보 순
   const usages: DialogueChunkUsage[] = [];
@@ -90,11 +97,11 @@ export function buildNotesDialogue(text: string, req: Pick<AiNotesDialogueReques
   });
   const note = txt(raw.notes, 300);
   const dialogue: Dialogue = {
-    id: `${fromChat ? 'dlg-chat' : 'dlg-notes'}-${requestId}`, createdAt: now, updatedAt: now, kind: 'combined', videoId: null, sourceVideoIds: [], orderInVideo: 0,
-    title: txt(raw.title, 60) || (fromChat ? '수다 대화문' : '표현 모음 대화문'), situation: txt(raw.situation, 500), lines, expressionIds: [], generatedBy: 'ai',
-    compositionNote: [fromChat ? `오늘의 수다를 원어민 표현으로 다듬은 대화문 (핵심 표현 ${usages.length}개)` : `붙여 넣은 표현 모음에서 고른 핵심 표현 ${usages.length}개로 만든 대화문`, unused.length ? `대화에 넣지 못한 표현: ${unused.join(', ')}` : '', note].filter(Boolean).join(' · '),
+    id: `${fromChat ? 'dlg-chat' : fromPool ? 'dlg-pool' : 'dlg-notes'}-${requestId}`, createdAt: now, updatedAt: now, kind: 'combined', videoId: null, sourceVideoIds: [], orderInVideo: 0,
+    title: txt(raw.title, 60) || (fromChat ? '수다 대화문' : fromPool ? '내 표현 대화문' : '표현 모음 대화문'), situation: txt(raw.situation, 500), lines, expressionIds: [], generatedBy: 'ai',
+    compositionNote: [fromChat ? `오늘의 수다를 원어민 표현으로 다듬은 대화문 (핵심 표현 ${usages.length}개)` : fromPool ? `내 표현 풀(내 청크·북마크·틀린 표현)에서 고른 ${fromPool.pool.length}개로 만든 대화문` : `붙여 넣은 표현 모음에서 고른 핵심 표현 ${usages.length}개로 만든 대화문`, unused.length ? `대화에 넣지 못한 표현: ${unused.join(', ')}` : '', note].filter(Boolean).join(' · '),
     isFavorite: false, chunkUsages: usages, sourceDays: [], aiRequestId: requestId,
-    ...(fromChat ? { origin: 'chat' as const, sourceChatId: fromChat.chatId } : { origin: 'notes' as const, sourceNotes: req.notes }),
+    ...(fromChat ? { origin: 'chat' as const, sourceChatId: fromChat.chatId } : fromPool ? { origin: 'pool' as const, sourceExpressions: fromPool.pool } : { origin: 'notes' as const, sourceNotes: req.notes }),
     blankPlan: buildBlankPlan(lines, new Set(usages.map((u) => u.learningItemId))),
   };
   return { ok: true, dialogue, unused };

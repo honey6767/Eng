@@ -10,6 +10,7 @@ import { createReviewItemStore } from './reviewItemStore';
 import { createChatStore } from './chatStore';
 import { createSituStore } from './situStore';
 import { createDrillStore } from './drillStore';
+import { createPoolStore } from './poolStore';
 import type { Repositories } from './types';
 
 /**
@@ -46,4 +47,6 @@ export const reviewItemStore = createReviewItemStore(db);
 export const chatStore = createChatStore(db);
 export const situStore = createSituStore(db);
 export const drillStore = createDrillStore(db);
+/** 내 표현 풀 (appMeta 'myChunks'·'poolUsage' 동기화 · 'poolDraft' 이 기기만) */
+export const poolStore = createPoolStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);
