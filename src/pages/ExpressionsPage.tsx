@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { bookmarkStore, poolStore, repos } from '@/repositories';
-import { buildFlipCards, FLIP_SOURCE_LABEL } from '@/services/notebook/notebook';
+import { bookmarkStore, collectedMerge, poolStore, repos } from '@/repositories';
+import { normKey } from '@/repositories/mistakeStore';
+import { buildFlipCards, FLIP_SOURCE_LABEL, lineWith } from '@/services/notebook/notebook';
 import { FlipDeck } from '@/components/flip/FlipDeck';
 import { CollectedList } from '@/components/notebook/CollectedList';
 import { Button } from '@/components/ui/Button';
@@ -31,7 +32,30 @@ export function ExpressionsPage() {
   const loaded = useLiveData(async () => {
     const [expressions, states, mine, bookmarks] = await Promise.all([repos.expressions.list(), repos.reviewStates.list('expression'), poolStore.listChunks(), bookmarkStore.list()]);
     const stateById = new Map(states.map((s) => [s.itemId, s]));
-    return { rows: expressions.map((e) => ({ expr: e, state: stateById.get(e.id) })), mine, bookmarks, flip: buildFlipCards({ mine, bookmarks, favorites: expressions }) };
+    const flip = buildFlipCards({ mine, bookmarks, favorites: expressions });
+    // 원문 예문 (AI 없음): 즐겨찾기 → 출처 핵심 문장, 내 청크 → 그 표현으로 만든 대화문 속 줄
+    const favIds = new Set(flip.cards.filter((c) => c.source === 'favorite').map((c) => c.id));
+    const sentIds = expressions.filter((e) => favIds.has(e.id)).flatMap((e) => e.sourceRefs.flatMap((r) => (r.sentenceId ? [r.sentenceId] : [])).slice(0, 1));
+    const usage = await poolStore.usage();
+    const mineCards = flip.cards.filter((c) => c.source === 'mine');
+    const dlgIds = [...new Set(mineCards.flatMap((c) => usage[normKey(c.en)]?.dialogueIds.slice(0, 2) ?? []))];
+    const [sentences, dialogues] = await Promise.all([repos.keySentences.getMany(sentIds), Promise.all(dlgIds.map((id) => repos.dialogues.get(id)))]);
+    const lines = dialogues.flatMap((d) => (d ? d.lines.map((l) => ({ en: l.segments.map((g) => g.text).join(' '), ko: l.korean })) : []));
+    for (const c of flip.cards) {
+      if (c.example) continue;
+      if (c.source === 'favorite') {
+        const e = expressions.find((x) => x.id === c.id);
+        const sid = e?.sourceRefs.find((r) => r.sentenceId)?.sentenceId;
+        const sen = sentences.find((x) => x.id === sid);
+        if (sen) c.example = { en: sen.english, ko: sen.korean };
+      } else if (c.source === 'mine') c.example = lineWith(lines, c.en);
+    }
+    return { rows: expressions.map((e) => ({ expr: e, state: stateById.get(e.id) })), mine, bookmarks, flip };
+  }, []);
+  // 내 청크 ↔ 북마크 같은 표현은 북마크 하나로 (예전에 겹쳐 들어간 것도 열 때 정리)
+  useEffect(() => {
+    void collectedMerge.reconcile().then((m) => m.length && toast(`내 청크와 북마크에 함께 있던 표현 ${m.length}개를 북마크 하나로 합쳤어요`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (flip && loaded) flipRef.current?.scrollIntoView({ block: 'start' });
@@ -76,7 +100,7 @@ export function ExpressionsPage() {
             <FlipDeck
               prefix="note-flip"
               limit={FLIP_LIMIT}
-              cards={loaded.flip.cards.map((c) => ({ id: c.id, en: c.en, ko: c.ko, koIsLine: c.koIsLine, tag: FLIP_SOURCE_LABEL[c.source] }))}
+              cards={loaded.flip.cards.map((c) => ({ id: c.id, en: c.en, ko: c.ko, koIsLine: c.koIsLine, tag: FLIP_SOURCE_LABEL[c.source], example: c.example }))}
               skipped={loaded.flip.skipped}
               skippedLabel="뜻이 없는 표현"
             />

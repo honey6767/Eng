@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { bookmarkStore, poolStore } from '@/repositories';
+import { bookmarkStore, collectedMerge, poolStore } from '@/repositories';
 import type { BookmarkItem } from '@/repositories/bookmarkStore';
 import type { MyChunk } from '@/repositories/poolStore';
 import { similarMap } from '@/services/notebook/notebook';
@@ -55,15 +55,19 @@ export function CollectedList({ mine, bookmarks, query }: { mine: MyChunk[]; boo
   };
   const save = async (r: Row) => {
     if (!en.trim()) return setError('영어 표현을 적어 주세요.');
+    let msg: string;
     if (r.source === 'mine') {
       const out = await poolStore.editChunk(r.id, en, ko);
       if (!out.ok) return setError(out.reason === 'too_long' ? '표현이 너무 길어요 (120자까지).' : out.reason === 'empty' ? '영어 표현을 적어 주세요.' : '이미 지워진 표현이에요.');
-      toast(out.merged ? '같은 표현이 이미 있어서 하나로 합쳤어요' : '고쳤어요');
+      msg = out.merged ? '같은 표현이 이미 있어서 하나로 합쳤어요' : '고쳤어요';
     } else {
       const out = await bookmarkStore.edit(r.id, { text: en, meaningKo: ko });
       if (!out.ok) return setError(out.reason === 'empty' ? '영어 표현을 적어 주세요.' : '이미 지워진 북마크예요.');
-      toast(out.merged ? '같은 북마크가 이미 있어서 하나로 합쳤어요 (그 북마크의 복습 기록은 그대로)' : '고쳤어요 — 복습 단계와 일정은 그대로예요');
+      msg = out.merged ? '같은 북마크가 이미 있어서 하나로 합쳤어요 (그 북마크의 복습 기록은 그대로)' : '고쳤어요 — 복습 단계와 일정은 그대로예요';
     }
+    // 고친 결과가 내 청크 ↔ 북마크 사이에서 같아지면 북마크 하나로
+    const merged = await collectedMerge.reconcile();
+    toast(merged.length ? '내 청크와 북마크에 같은 표현이 생겨서 북마크 하나로 합쳤어요 (복습 일정은 그대로)' : msg);
     setEditing(null);
   };
   const remove = async (r: Row) => {

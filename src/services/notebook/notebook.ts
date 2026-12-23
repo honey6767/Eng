@@ -20,6 +20,8 @@ export interface FlipCard {
   source: FlipSource;
   /** 앞면 뜻이 표현 자체의 뜻이 아니라 그 표현이 들어 있던 줄의 해석 */
   koIsLine: boolean;
+  /** 저장된 원문 예문 (북마크: 저장한 그 줄) */
+  example?: { en: string; ko?: string };
 }
 
 export interface FlipInput {
@@ -33,7 +35,7 @@ export function buildFlipCards(input: FlipInput): { cards: FlipCard[]; skipped: 
   const seen = new Set<string>();
   const cards: FlipCard[] = [];
   let skipped = 0;
-  const push = (id: string, en: string, ko: string, source: FlipSource, koIsLine = false) => {
+  const push = (id: string, en: string, ko: string, source: FlipSource, koIsLine = false, example?: FlipCard['example']) => {
     const key = normKey(en);
     if (!key || seen.has(key)) return;
     seen.add(key);
@@ -42,13 +44,14 @@ export function buildFlipCards(input: FlipInput): { cards: FlipCard[]; skipped: 
       skipped++;
       return;
     }
-    cards.push({ id, en: en.replace(/\s+/g, ' ').trim(), ko: k, source, koIsLine });
+    cards.push({ id, en: en.replace(/\s+/g, ' ').trim(), ko: k, source, koIsLine, ...(example ? { example } : {}) });
   };
   for (const c of input.mine) if (!c.removedAt) push(c.id, c.en, c.ko, 'mine');
   for (const b of input.bookmarks) {
     if (b.removedAt || b.autoFromMistake) continue;
-    if (b.meaningKo?.trim()) push(b.id, b.text, b.meaningKo, 'bookmark');
-    else push(b.id, b.text, b.contextKo, 'bookmark', normKey(b.text) !== normKey(b.contextEn));
+    const line = normKey(b.contextEn) && normKey(b.contextEn) !== normKey(b.text) ? { en: b.contextEn.trim(), ko: b.contextKo.trim() } : undefined;
+    if (b.meaningKo?.trim()) push(b.id, b.text, b.meaningKo, 'bookmark', false, line);
+    else push(b.id, b.text, b.contextKo, 'bookmark', normKey(b.text) !== normKey(b.contextEn), line);
   }
   for (const f of input.favorites) if (f.isFavorite) push(f.id, f.text, f.meaningKo, 'favorite');
   return { cards, skipped };
@@ -99,4 +102,68 @@ export function collectedKeys(input: FlipInput): Set<string> {
   for (const b of input.bookmarks) if (!b.removedAt && !b.autoFromMistake) s.add(normKey(b.text));
   for (const f of input.favorites) if (f.isFavorite) s.add(normKey(f.text));
   return s;
+}
+
+/**
+ * 내 청크 ↔ 북마크 합치기 (순수 함수) — 같은 표현(비교 키: 대소문자·공백·문장부호 무시)이 양쪽에 있으면
+ * 복습 단계·일정이 있는 북마크를 남기고, 북마크 뜻이 비었으면 내 청크 뜻을 채운 뒤 내 청크는 빠짐 표시.
+ * 틀린 줄에서 자동으로 들어온 북마크와는 합치지 않는다. 표현별 사용 기록(poolUsage)은 비교 키로 이어져 그대로.
+ * 반환: 바뀐 항목만 (없으면 빈 목록)
+ */
+export function mergeMineIntoBookmarks(
+  mine: Record<string, MyChunk>,
+  bookmarks: Record<string, BookmarkItem>,
+  at: string,
+): { chunks: MyChunk[]; bookmarks: BookmarkItem[]; merged: { key: string; text: string; filledMeaning: boolean }[] } {
+  const byKey = new Map<string, BookmarkItem>();
+  for (const b of Object.values(bookmarks)) if (!b.removedAt && !b.autoFromMistake && normKey(b.text)) byKey.set(normKey(b.text), b);
+  const out = { chunks: [] as MyChunk[], bookmarks: [] as BookmarkItem[], merged: [] as { key: string; text: string; filledMeaning: boolean }[] };
+  for (const c of Object.values(mine)) {
+    if (c.removedAt) continue;
+    const key = normKey(c.en);
+    const b = key && byKey.get(key);
+    if (!b) continue;
+    const fill = !b.meaningKo?.trim() && !!c.ko.trim();
+    if (fill) {
+      const nb: BookmarkItem = { ...b, meaningKo: c.ko.trim(), updatedAt: at };
+      byKey.set(key, nb);
+      out.bookmarks = out.bookmarks.filter((x) => x.id !== nb.id).concat(nb);
+    }
+    out.chunks.push({ ...c, removedAt: at, updatedAt: at });
+    out.merged.push({ key, text: b.text, filledMeaning: fill });
+  }
+  return out;
+}
+
+// ─────────────────────────────────────────────
+// 🃏 뒤집기 카드 변형 미션 (AI 없음 · 채점 없음) — 표현을 끼워 넣은 간단한 틀만 보여 준다
+// ─────────────────────────────────────────────
+
+export type MissionKind = 'past' | 'question' | 'because' | 'negative';
+export const MISSIONS: { kind: MissionKind; label: string; templates: string[] }[] = [
+  { kind: 'past', label: '과거형으로 말해 보기', templates: ['Yesterday, I {p} ...', 'I {p} last night.'] },
+  { kind: 'question', label: '의문문으로 물어보기', templates: ['Do you ever {p}?', 'Did you {p}?'] },
+  { kind: 'because', label: 'because 붙여서 길게', templates: ['I {p} because I was really tired.'] },
+  { kind: 'negative', label: '부정문으로 말하기', templates: ["I couldn't {p}.", "I didn't {p}."] },
+];
+
+/** 틀에 끼울 표현 — 앞의 주어(I·you…)와 끝 문장부호를 떼고, I가 아니면 첫 글자를 소문자로 */
+export function missionPhrase(en: string): string {
+  let p = en.replace(/\s+/g, ' ').trim().replace(/[.!?…]+$/u, '').trim();
+  p = p.replace(/^(i|you|we|they|he|she)\s+(?=\S)/i, '');
+  if (!/^I\b/.test(p)) p = p.charAt(0).toLowerCase() + p.slice(1);
+  return p;
+}
+
+/** 미션 틀에 표현을 끼운 패턴 예시 (문법 분석 없음) */
+export function missionExamples(kind: MissionKind, en: string): string[] {
+  const p = missionPhrase(en);
+  return (MISSIONS.find((m) => m.kind === kind)?.templates ?? []).map((t) => t.replace('{p}', p));
+}
+
+/** 대화문 줄들 중 이 표현이 들어 있는 첫 줄 (내 청크·즐겨찾기의 원문 예문 찾기) */
+export function lineWith(lines: { en: string; ko?: string }[], text: string): { en: string; ko?: string } | undefined {
+  const k = ` ${normKey(text)} `;
+  if (k.trim() === '') return undefined;
+  return lines.find((l) => ` ${normKey(l.en)} `.includes(k) && normKey(l.en) !== normKey(text));
 }

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FlipDeck } from '@/components/flip/FlipDeck';
-import { poolStore } from '@/repositories';
+import { collectedMerge, poolStore } from '@/repositories';
+import { normKey } from '@/repositories/mistakeStore';
 import type { MyChunk, PoolDraft } from '@/repositories/poolStore';
 import { MY_CHUNK_MAX } from '@/repositories/poolStore';
 import { createPoolDialogue, loadPool, pickNext, POOL_PICK_DEFAULT, POOL_PICK_MAX, POOL_PICK_MIN, POOL_SOURCE_LABEL, POOL_SOURCES, poolRound, savePoolDialogue, usageLabel, usedInDialogue, type PoolEntry, type PoolSource } from '@/services/pool';
@@ -46,6 +47,8 @@ export function PoolPanel() {
   const [flip, setFlip] = useState(false);
 
   const reload = async () => {
+    // 북마크에도 있는 내 청크는 북마크 하나로 합친다 (예전에 겹쳐 들어간 것도)
+    await collectedMerge.reconcile();
     const [p, c] = await Promise.all([loadPool(), poolStore.listChunks()]);
     setPool(p);
     setChunks(c);
@@ -88,6 +91,8 @@ export function PoolPanel() {
     setKo('');
     setAddNote(r.revived ? '지웠던 표현을 다시 넣었어요 (사용 기록은 그대로).' : '');
     const p = await reload();
+    if (!(await poolStore.listChunks()).some((c) => normKey(c.en) === normKey(r.chunk.en)) && p.some((e) => e.key === normKey(r.chunk.en)))
+      setAddNote('북마크에 같은 표현이 있어서 북마크 하나로 합쳤어요 (뜻이 비어 있었다면 채워 넣었어요) — 표현 노트 › ✍️ 내가 모은에서 볼 수 있어요.');
     // 고른 표현이 n개보다 적으면 (빈 풀에서 처음 적을 때 등) 다음 표현으로 채워 둔다
     if (!draft && checked.length < n) setChecked([...checked, ...pickNext(p.filter((e) => !checked.includes(e.key)), n - checked.length).map((e) => e.key)]);
   };

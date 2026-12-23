@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { StudyDatabase } from '@/db/database';
 import { bookmarkIdOf, createBookmarkStore, type BookmarkInput } from '@/repositories/bookmarkStore';
 import { createPoolStore, myChunkIdOf } from '@/repositories/poolStore';
-import { buildFlipCards, chunkSaveText, collectedKeys, similarMap } from './notebook';
+import { createCollectedMerge } from '@/repositories/collectedMerge';
+import { buildFlipCards, chunkSaveText, collectedKeys, lineWith, MISSIONS, missionExamples, missionPhrase, similarMap } from './notebook';
 
 let n = 0;
 const dbs: StudyDatabase[] = [];
@@ -149,5 +150,69 @@ describe('북마크 고치기', () => {
     const list = await s.list();
     expect(list.map((x) => [x.text, x.meaningKo])).toEqual([['drift off', '잠들다']]);
     expect(await s.edit('bm|없음', { text: 'x', meaningKo: '' })).toEqual({ ok: false, reason: 'missing' });
+  });
+});
+
+describe('🃏 변형 미션 (패턴 예시)', () => {
+  it('미션 4가지', () => {
+    expect(MISSIONS.map((m) => m.label)).toEqual(['과거형으로 말해 보기', '의문문으로 물어보기', 'because 붙여서 길게', '부정문으로 말하기']);
+  });
+  it('틀에 끼울 때 앞 주어·끝 문장부호를 떼고 첫 글자는 소문자 (I는 그대로)', () => {
+    expect(missionPhrase('I drift off.')).toBe('drift off');
+    expect(missionPhrase('Call it a day!')).toBe('call it a day');
+    expect(missionPhrase('stay up late + ~ing')).toBe('stay up late + ~ing');
+    expect(missionPhrase('I')).toBe('I');
+  });
+  it('미션별 패턴 예시', () => {
+    expect(missionExamples('past', 'drift off')).toEqual(['Yesterday, I drift off ...', 'I drift off last night.']);
+    expect(missionExamples('question', 'I drift off')).toEqual(['Do you ever drift off?', 'Did you drift off?']);
+    expect(missionExamples('because', 'grab a bite')).toEqual(['I grab a bite because I was really tired.']);
+    expect(missionExamples('negative', 'call it a day.')).toEqual(["I couldn't call it a day.", "I didn't call it a day."]);
+  });
+  it('원문 예문: 북마크는 저장한 줄, 내 청크는 대화문 속 줄에서 찾기', () => {
+    const { cards } = buildFlipCards({ mine: [], bookmarks: [{ id: 'b', text: 'drift off', contextEn: 'I drift off fast.', contextKo: '금방 잠들어.', meaningKo: '잠들다', removedAt: null }], favorites: [] });
+    expect(cards[0].example).toEqual({ en: 'I drift off fast.', ko: '금방 잠들어.' });
+    expect(lineWith([{ en: 'Hi there.' }, { en: 'Well, call it a day, you know?', ko: '음' }], 'call it a day')).toEqual({ en: 'Well, call it a day, you know?', ko: '음' });
+    expect(lineWith([{ en: 'call it a day' }], 'call it a day')).toBeUndefined();
+  });
+});
+
+describe('내 청크 ↔ 북마크 자동 합치기', () => {
+  it('같은 표현이면 북마크를 남기고 빈 뜻을 채움, 내 청크는 빠짐 표시 · 복습 일정 그대로 · 두 번 해도 같음', async () => {
+    const db = await open();
+    let t = '2026-12-01T00:00:00Z';
+    const pool = createPoolStore(db, () => new Date(t));
+    const bms = createBookmarkStore(db, () => new Date(t));
+    const merge = createCollectedMerge(db, () => new Date(t));
+    const a = await bms.add(bm({ text: 'drift off', start: 2 }));
+    await bms.rate(a.id, 'easy');
+    const review = (await bms.get(a.id))!.review;
+    await pool.addChunk('Drift off.', '스르르 잠들다');
+    await pool.addChunk('call it a day', '오늘은 여기까지');
+    t = '2026-12-02T00:00:00Z';
+    expect(await merge.reconcile()).toEqual([{ key: 'drift off', text: 'drift off', filledMeaning: true }]);
+    expect((await pool.listChunks()).map((c) => c.en)).toEqual(['call it a day']);
+    const b = (await bms.get(a.id))!;
+    expect(b).toMatchObject({ meaningKo: '스르르 잠들다', level: 2, updatedAt: '2026-12-02T00:00:00.000Z' });
+    expect(b.review).toEqual(review);
+    expect(await merge.reconcile()).toEqual([]);
+  });
+  it('북마크에 뜻이 있으면 그대로 · 자동(틀린 줄) 북마크와는 합치지 않음', async () => {
+    const db = await open();
+    const pool = createPoolStore(db);
+    const bms = createBookmarkStore(db);
+    const merge = createCollectedMerge(db);
+    const a = await bms.add(bm({ text: 'drift off', start: 2 }));
+    await bms.edit(a.id, { text: 'drift off', meaningKo: '잠들다' });
+    await pool.addChunk('drift off', '다른 뜻');
+    expect(await merge.reconcile()).toEqual([{ key: 'drift off', text: 'drift off', filledMeaning: false }]);
+    expect((await bms.get(a.id))!.meaningKo).toBe('잠들다');
+    // 자동 북마크
+    const box = (await db.appMeta.get('reviewBookmarks'))!.value as { items: Record<string, { autoFromMistake?: boolean }> };
+    box.items[a.id].autoFromMistake = true;
+    await db.appMeta.put({ key: 'reviewBookmarks', value: box });
+    await pool.addChunk('drift off', '다시');
+    expect(await merge.reconcile()).toEqual([]);
+    expect((await pool.listChunks()).map((c) => c.en)).toEqual(['drift off']);
   });
 });

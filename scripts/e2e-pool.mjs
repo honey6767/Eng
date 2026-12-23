@@ -120,7 +120,6 @@ try {
   check('입력칸 맞춤법 검사 꺼짐', (await page.getByTestId('pool-add-en').evaluate((el) => el.spellcheck)) === false);
   for (const [en, ko] of [
     ['end up ~ing', '결국 ~하게 되다'],
-    ['Call it a day', ''],
     ['be swamped with', '~로 정신없다'],
     ['to be removed', ''],
   ]) {
@@ -129,22 +128,29 @@ try {
     await page.getByTestId('pool-add').tap();
     await page.waitForFunction((t) => [...document.querySelectorAll('[data-testid="pool-chunk"]')].some((e) => e.textContent.includes(t)), en);
   }
-  check('내 청크 4개 추가 (영어 + 뜻 선택)', (await page.getByTestId('pool-chunk').count()) === 4);
+  check('내 청크 3개 추가 (영어 + 뜻 선택)', (await page.getByTestId('pool-chunk').count()) === 3);
+  // 북마크에 이미 있는 표현(call it a day)을 내 청크에 적으면 → 북마크 하나로 합침 (북마크 뜻이 비어 있으면 채움)
+  await page.getByTestId('pool-add-en').fill('Call it a day.');
+  await page.getByTestId('pool-add-ko').fill('오늘은 여기까지 하다');
+  await page.getByTestId('pool-add').tap();
+  await page.getByTestId('pool-add-note').filter({ hasText: '북마크 하나로 합쳤어요' }).waitFor();
+  const callBm = Object.values((await meta(page, 'reviewBookmarks')).items).find((b) => b.text === 'call it a day');
+  check('북마크에 있는 표현을 내 청크에 적으면 북마크 하나로 합침 (빈 뜻 채움 · 내 청크 목록엔 안 생김)', (await page.getByTestId('pool-chunk').count()) === 3 && callBm.meaningKo === '오늘은 여기까지 하다' && !callBm.removedAt);
   await page.getByTestId('pool-add-en').fill('END UP ~ING');
   await page.getByTestId('pool-add').tap();
   await page.getByTestId('pool-add-note').waitFor();
-  check('같은 표현은 다시 안 들어감 (이미 있어요)', (await page.getByTestId('pool-add-note').innerText()).includes('이미 있는') && (await page.getByTestId('pool-chunk').count()) === 4);
+  check('같은 표현은 다시 안 들어감 (이미 있어요)', (await page.getByTestId('pool-add-note').innerText()).includes('이미 있는') && (await page.getByTestId('pool-chunk').count()) === 3);
   await page.getByTestId('pool-add-en').fill('');
   const del = page.getByTestId('pool-chunk').filter({ hasText: 'to be removed' }).getByTestId('pool-chunk-del');
   await del.tap();
   await page.getByRole('alertdialog').waitFor();
   await page.getByRole('alertdialog').getByRole('button', { name: '취소' }).tap();
-  check('지우기는 확인을 먼저 묻고, 취소하면 그대로', (await page.getByTestId('pool-chunk').count()) === 4);
+  check('지우기는 확인을 먼저 묻고, 취소하면 그대로', (await page.getByTestId('pool-chunk').count()) === 3);
   await del.tap();
   await page.getByRole('alertdialog').getByRole('button', { name: '지우기' }).tap();
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid="pool-chunk"]').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid="pool-chunk"]').length === 2);
   const mc = await meta(page, 'myChunks');
-  check('지우기 = 표시만 (동기화 때 되살아나지 않게) · 3개 남음', Object.values(mc.items).filter((c) => c.removedAt).length === 1 && Object.keys(mc.items).length === 4);
+  check('지우기 = 표시만 (동기화 때 되살아나지 않게) · 2개 남음 (합친 것·지운 것은 표시만)', Object.values(mc.items).filter((c) => c.removedAt).length === 2 && Object.keys(mc.items).length === 4);
   await page.screenshot({ path: `${SHOTS}/pool-01-chunks.png` });
 
   // ── 통합 풀 ──
@@ -157,7 +163,7 @@ try {
     summary,
   );
   const callIt = all.find((e) => e.key === 'call it a day');
-  check('겹친 표현은 출처 배지 둘 다 · 사용 기록 ‘아직 안 씀’', callIt.text.includes('내 청크') && callIt.text.includes('북마크') && callIt.text.includes('아직 안 씀'));
+  check('합친 표현은 북마크 하나 (뜻 포함) · 사용 기록 ‘아직 안 씀’', !callIt.text.includes('내 청크') && callIt.text.includes('북마크') && callIt.text.includes('오늘은 여기까지 하다') && callIt.text.includes('아직 안 씀'));
   const firstPick = all.filter((e) => e.on).map((e) => e.key);
   check('처음 열면 다음 3개가 미리 골라져 있음 (내 청크·북마크·틀린 표현 하나씩)', firstPick.length === 3, firstPick.join(', '));
 

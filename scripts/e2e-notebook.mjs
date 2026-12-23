@@ -129,7 +129,10 @@ try {
   const box = (await meta(page, 'reviewBookmarks')) ?? { version: 1, items: {} };
   const rs = (id) => ({ id: `sentence:${id}`, itemType: 'sentence', itemId: id, correctCount: 0, wrongCount: 0, lastResult: null, lastStudiedAt: null, nextReviewAt: now, weakness: 50, streak: 0, intervalIndex: 0, createdAt: now, updatedAt: now });
   box.items['bm|i drift off'] = { id: 'bm|i drift off', text: 'I drift off', contextEn: 'I drift off really fast once I hit the bed.', contextKo: '침대에 누우면 금방 잠들어.', start: 0, dialogueId: null, dialogueTitle: '테스트', lineIds: [], level: 1, review: rs('bm|i drift off'), removedAt: null, createdAt: now, updatedAt: now };
+  // 내 청크 'grab a bite'와 같은 표현의 북마크 (뜻 없음) — 예전에 겹쳐 들어간 데이터 정리 확인용
+  box.items['bm|grab a bite'] = { id: 'bm|grab a bite', text: 'grab a bite', contextEn: 'Want to grab a bite after work?', contextKo: '퇴근하고 간단히 뭐 먹을래?', start: 8, dialogueId: null, dialogueTitle: '테스트', lineIds: [], level: 2, review: rs('bm|grab a bite'), removedAt: null, createdAt: now, updatedAt: now };
   await putMeta(page, 'reviewBookmarks', box);
+  const usage0 = (await meta(page, 'poolUsage'))?.items?.['grab a bite'] ?? null;
   await page.reload(); // 앱이 들고 있던 예전 값을 버리고 새로 읽게
   await page.waitForTimeout(500);
 
@@ -186,13 +189,41 @@ try {
   const c = cards.filter({ hasText: '스르르 잠들다' });
   await c.tap();
   check('탭하면 영어', (await c.getAttribute('data-open')) === '1' && /drift off/.test(await c.innerText()) && (await page.getByTestId('note-flip-count').innerText()) === '1');
+  // 변형 미션 · 예문 힌트
+  const li = page.locator('li', { has: c });
+  const mission = li.getByTestId('note-flip-mission');
+  const kinds = ['past', 'question', 'because', 'negative'];
+  const k1 = await mission.getAttribute('data-kind');
+  check('정답을 보면 변형 미션 배지 1개 (과거형·의문문·because·부정문 중)', kinds.includes(k1) && (await li.getByTestId('note-flip-mission-label').count()) === 1 && /과거형으로 말해 보기|의문문으로 물어보기|because 붙여서 길게|부정문으로 말하기/.test(await li.getByTestId('note-flip-mission-label').innerText()), k1);
+  check('가린 카드에는 미션 없음', (await page.getByTestId('note-flip-mission').count()) === 1);
+  await li.getByTestId('note-flip-mission-next').tap();
+  const k2 = await mission.getAttribute('data-kind');
+  check('↻ 누르면 다른 미션', kinds.includes(k2) && k2 !== k1, `${k1} → ${k2}`);
+  check('예문은 눌러야 보임', (await li.getByTestId('note-flip-example').count()) === 0);
+  await li.getByTestId('note-flip-example-toggle').tap();
+  const pats = await li.getByTestId('note-flip-example-pattern').allInnerTexts();
+  const want = { past: /Yesterday, I drift off|I drift off last night/, question: /Do you ever drift off\?|Did you drift off\?/, because: /I drift off because I was really tired\./, negative: /I couldn't drift off\.|I didn't drift off\./ }[k2];
+  check('예문 보기: 표현을 끼운 패턴 예시 + (패턴 예시) 안내', pats.length >= 1 && pats.every((t) => want.test(t)) && /패턴 예시/.test(await li.getByTestId('note-flip-example').innerText()), pats.join(' / '));
+  const src = li.getByTestId('note-flip-example-source');
+  check('내 청크: 그 표현으로 만든 대화문 속 줄을 원문 예문으로', (await src.count()) === 1 && /drift off/i.test(await src.innerText()), (await src.count()) ? await src.innerText() : '없음');
   await page.screenshot({ path: `${SHOTS}/notebook-03-flip.png` });
+  const gc = cards.filter({ hasText: '간단히 먹다' });
+  await gc.tap();
+  const gli = page.locator('li', { has: gc });
+  await gli.getByTestId('note-flip-example-toggle').tap();
+  check('북마크: 저장한 줄을 원문 예문으로', /Want to grab a bite after work\?[\s\S]*퇴근하고 간단히 뭐 먹을래\?/.test(await gli.getByTestId('note-flip-example-source').innerText()));
+  await c.tap();
+  check('카드를 다시 가리면 미션·예문도 접힘', (await li.getByTestId('note-flip-mission').count()) === 0);
 
   // ── 5. ✍️ 내가 모은 표현: 비슷한 표현 · ✏️ · 🗑 ──
   await page.getByTestId('note-tab-mine').tap();
   await page.getByTestId('collected').waitFor();
   const row = (t) => page.getByTestId('collected-row').filter({ has: page.getByTestId('collected-en').getByText(t, { exact: true }) });
   check('내 청크 + 북마크가 한 목록에 (출처 표시)', (await row('I drift off').getAttribute('data-source')) === 'bookmark' && (await row('drift off').getAttribute('data-source')) === 'mine');
+  const gRows = page.getByTestId('collected-row').filter({ has: page.getByTestId('collected-en').getByText('grab a bite', { exact: true }) });
+  const gBm = (await activeBookmarks(page)).find((b) => b.text === 'grab a bite');
+  const usage1 = (await meta(page, 'poolUsage'))?.items?.['grab a bite'] ?? null;
+  check('예전에 겹쳐 있던 내 청크·북마크 같은 표현 → 북마크 하나로 (빈 뜻 채움 · 복습 단계 · 사용 기록 그대로)', (await gRows.count()) === 1 && (await gRows.getAttribute('data-source')) === 'bookmark' && !(await activeChunks(page)).some((c) => c.en === 'grab a bite') && gBm?.meaningKo === '간단히 먹다' && gBm?.level === 2 && JSON.stringify(usage1) === JSON.stringify(usage0), JSON.stringify({ usage0: usage0?.count, usage1: usage1?.count }));
   check('비슷한 표현 알림: I drift off ↔ drift off', /drift off/.test(await row('I drift off').getByTestId('collected-similar').innerText()) && /I drift off/.test(await row('drift off').getByTestId('collected-similar').innerText()));
   await page.screenshot({ path: `${SHOTS}/notebook-04-collected.png` });
   // 오타 고치기 (내 청크)
@@ -213,9 +244,9 @@ try {
   const moved = bms.find((b) => b.text === 'drift off');
   check('✏️ 북마크 고치기: 주어 뺀 뼈대 + 뜻, 복습 일정 그대로, 줄 속 위치 다시', !!moved && !bms.some((b) => b.text === 'I drift off') && moved.meaningKo === '스르르 잠들다' && moved.start === 2 && JSON.stringify(moved.review) === JSON.stringify(review0));
   check('고친 뒤 비슷한 표현 알림이 사라짐', (await page.getByTestId('collected-similar').count()) === 0);
+  check('고쳐서 내 청크와 같아지면 북마크 하나로 자동 합침 (내 청크 drift off 빠짐)', !(await activeChunks(page)).some((c) => c.en === 'drift off') && (await page.getByTestId('collected-row').filter({ has: page.getByTestId('collected-en').getByText('drift off', { exact: true }) }).count()) === 1 && (await page.getByText('북마크 하나로 합쳤어요').count()) >= 1);
   // 겹치는 것 지우기: 확인 먼저
   const before = await page.getByTestId('collected-row').count();
-  await page.getByTestId('collected-row').filter({ has: page.locator('[data-source="bookmark"]') }).count();
   const bmRow = page.locator('[data-testid="collected-row"][data-source="bookmark"]').filter({ hasText: 'drift off' });
   await bmRow.getByTestId('collected-del').tap();
   await page.getByRole('alertdialog').waitFor();

@@ -11,6 +11,7 @@ import { createChatStore } from './chatStore';
 import { createSituStore } from './situStore';
 import { createDrillStore } from './drillStore';
 import { createPoolStore } from './poolStore';
+import { createCollectedMerge } from './collectedMerge';
 import type { Repositories } from './types';
 
 /**
@@ -49,4 +50,6 @@ export const situStore = createSituStore(db);
 export const drillStore = createDrillStore(db);
 /** 내 표현 풀 (appMeta 'myChunks'·'poolUsage' 동기화 · 'poolDraft' 이 기기만) */
 export const poolStore = createPoolStore(db);
+/** 내 청크 ↔ 북마크 같은 표현 합치기 */
+export const collectedMerge = createCollectedMerge(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

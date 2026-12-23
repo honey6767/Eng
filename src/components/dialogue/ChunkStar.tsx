@@ -1,4 +1,4 @@
-import { bookmarkStore, poolStore, repos } from '@/repositories';
+import { bookmarkStore, collectedMerge, poolStore, repos } from '@/repositories';
 import { normKey } from '@/repositories/mistakeStore';
 import { useLiveData } from '@/hooks/useLiveData';
 import { useToast } from '@/hooks/useToast';
@@ -37,6 +37,7 @@ export function ChunkStar({ usage, collected }: { usage: Pick<DialogueChunkUsage
       return;
     }
     const r = await poolStore.addChunk(text, usage.meaningInContext ?? '');
+    await collectedMerge.reconcile();
     toast(r.ok ? `내 청크 리스트에 저장했어요 · ${text}` : r.reason === 'exists' ? '이미 내 청크 리스트에 있어요' : '저장할 수 없는 표현이에요');
   };
 
