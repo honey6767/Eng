@@ -269,6 +269,10 @@ export interface DialogueLine {
   korean: string;
   /** Day 통합 대화문 — 이 줄이 원문 문장을 그대로(또는 거의 그대로) 쓴 경우 그 핵심 문장 id */
   sourceSentenceId?: string;
+  /** ✏️ 직접 적은 비슷한 표현 (대화문 보기에서 작게) */
+  similar?: string;
+  /** ✏️ 내가 직접 고친 줄 (고친 시각) */
+  editedAt?: string;
 }
 
 /**

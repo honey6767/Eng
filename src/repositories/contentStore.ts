@@ -166,6 +166,8 @@ export interface ContentStore {
   putDialogueProgress(p: DialogueProgress): Promise<void>;
   /** 같은 id가 있으면 그대로 두고 false */
   addDialogue(d: Dialogue): Promise<boolean>;
+  /** ✏️ 줄 직접 수정 — 이미 있는 대화문만 바꿔 쓴다 (없으면 false). 다른 대화문·진도·복습 기록은 건드리지 않는다 */
+  replaceDialogue(d: Dialogue): Promise<boolean>;
   /**
    * Gemini가 영상에서 찾은 Day 번호 문장 추가 (한 트랜잭션, 추가만).
    * 그 사이 이 영상에 Day 재료 문장(원문 후보·직접 넣은 문장)이 생겼으면 아무것도 쓰지 않고 'exists'
@@ -373,6 +375,12 @@ export function createContentStore(db: StudyDatabase): ContentStore {
       db.transaction('rw', db.dialogues, async () => {
         if (await db.dialogues.get(d.id)) return false;
         await db.dialogues.add(d);
+        return true;
+      }),
+    replaceDialogue: (d) =>
+      db.transaction('rw', db.dialogues, async () => {
+        if (!(await db.dialogues.get(d.id))) return false;
+        await db.dialogues.put(d);
         return true;
       }),
     addDayVideoSentences: (videoId, make) =>

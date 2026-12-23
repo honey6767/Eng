@@ -41,6 +41,10 @@ export function PoolPanel() {
   const [error, setError] = useState<string | null>(null);
   const [usage, setUsage] = useState<AiUsageResponse | null | undefined>(undefined);
   const [showChunks, setShowChunks] = useState(false);
+  // 🃏 한→영 뒤집어 보기 (AI 없음) — 뜻이 있는 내 청크만, 섞은 순서
+  const [flip, setFlip] = useState(false);
+  const [flipOrder, setFlipOrder] = useState<string[]>([]);
+  const [opened, setOpened] = useState<string[]>([]);
 
   const reload = async () => {
     const [p, c] = await Promise.all([loadPool(), poolStore.listChunks()]);
@@ -58,6 +62,21 @@ export function PoolPanel() {
     void fetchAiUsage().then(setUsage);
   }, []);
 
+  const flipCards = useMemo(() => {
+    const withKo = chunks.filter((c) => c.ko);
+    const rank = new Map(flipOrder.map((id, i) => [id, i]));
+    return [...withKo].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
+  }, [chunks, flipOrder]);
+  const startFlip = () => {
+    const ids = chunks.map((c) => c.id);
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+    }
+    setFlipOrder(ids);
+    setOpened([]);
+    setFlip(true);
+  };
   const sorted = useMemo(() => [...(pool ?? [])].sort(byTurn), [pool]);
   if (!pool) return <Loading />;
   const round = poolRound(pool);
@@ -84,7 +103,9 @@ export function PoolPanel() {
     setEn('');
     setKo('');
     setAddNote(r.revived ? '지웠던 표현을 다시 넣었어요 (사용 기록은 그대로).' : '');
-    await reload();
+    const p = await reload();
+    // 고른 표현이 n개보다 적으면 (빈 풀에서 처음 적을 때 등) 다음 표현으로 채워 둔다
+    if (!draft && checked.length < n) setChecked([...checked, ...pickNext(p.filter((e) => !checked.includes(e.key)), n - checked.length).map((e) => e.key)]);
   };
   const remove = async (c: MyChunk) => {
     const ok = await confirm({ title: '내 청크에서 지울까요?', message: `“${c.en}” — 내 청크 리스트에서만 빠져요. 이 표현으로 만든 대화문과 암기·복습 기록은 그대로예요.`, confirmLabel: '지우기', danger: true });
@@ -152,18 +173,66 @@ export function PoolPanel() {
               <input value={en} onChange={(e) => {
                   setEn(e.target.value);
                   setAddNote('');
-                }} maxLength={MY_CHUNK_MAX} placeholder="영어 표현 (예: end up ~ing)" aria-label="영어 표현" spellCheck={false} autoCorrect="off" autoCapitalize="off" className="en h-12 rounded-xl border border-line bg-surface px-3 text-[16px]" data-testid="pool-add-en" />
-              <input value={ko} onChange={(e) => setKo(e.target.value)} maxLength={120} placeholder="뜻 (선택)" aria-label="한국어 뜻" className="h-12 rounded-xl border border-line bg-surface px-3 text-[16px]" data-testid="pool-add-ko" />
+                }} maxLength={MY_CHUNK_MAX} placeholder="핵심 뼈대만 (예: stay up late + ~ing)" aria-label="영어 표현" spellCheck={false} autoCorrect="off" autoCapitalize="off" className="en h-12 rounded-xl border border-line bg-surface px-3 text-[16px]" data-testid="pool-add-en" />
+              <input value={ko} onChange={(e) => setKo(e.target.value)} maxLength={120} placeholder="뜻 (선택, 예: ~하느라 늦게까지 안 자다)" aria-label="한국어 뜻" className="h-12 rounded-xl border border-line bg-surface px-3 text-[16px]" data-testid="pool-add-ko" />
               <Button type="submit" disabled={!en.trim()} data-testid="pool-add">
                 추가
               </Button>
             </form>
+            <p className="text-xs text-subtle" data-testid="pool-add-hint">
+              문장 전체 말고 다른 문장에도 끼워 쓸 수 있는 <b>핵심 뼈대</b>로 적어요. 바뀌는 자리는 <span className="en">~</span>, 이어지는 꼴은 <span className="en">+ ~ing</span>처럼.
+            </p>
             {addNote && (
               <p className="text-sm text-warn" data-testid="pool-add-note">
                 {addNote}
               </p>
             )}
             {chunks.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" variant={flip ? 'secondary' : 'soft'} onClick={() => (flip ? setFlip(false) : startFlip())} data-testid="pool-flip-toggle" aria-pressed={flip}>
+                  {flip ? '목록으로' : '🃏 한→영 뒤집어 보기'}
+                </Button>
+                {flip && (
+                  <>
+                    <Button size="sm" variant="ghost" onClick={startFlip} data-testid="pool-flip-shuffle">
+                      🔀 섞기
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setOpened([])} data-testid="pool-flip-reset">
+                      모두 가리기
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+            {flip && chunks.length > 0 ? (
+              <div className="space-y-2" data-testid="pool-flip">
+                <p className="text-xs text-subtle">
+                  한국어 뜻을 보고 영어를 떠올린 뒤 카드를 탭해요 · 뒤집은 카드 <b data-testid="pool-flip-count">{opened.length}</b>/{flipCards.length}
+                  {chunks.length > flipCards.length && <span data-testid="pool-flip-skipped"> · 뜻을 안 적은 표현 {chunks.length - flipCards.length}개는 빠져요</span>}
+                </p>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {flipCards.map((c) => {
+                    const on = opened.includes(c.id);
+                    return (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          onClick={() => setOpened((o) => (on ? o.filter((x) => x !== c.id) : [...o, c.id]))}
+                          className={`flex min-h-[76px] w-full flex-col items-start justify-center rounded-2xl border px-4 py-3 text-left transition ${on ? 'border-brand bg-brand-soft/50' : 'border-line bg-surface hover:border-brand'}`}
+                          data-testid="pool-flip-card"
+                          data-open={on ? '1' : '0'}
+                          aria-label={on ? `${c.ko} — ${c.en}` : `${c.ko} — 탭해서 영어 보기`}
+                        >
+                          <span className={on ? 'text-sm text-muted' : 'text-[16px] font-semibold'}>{c.ko}</span>
+                          {on ? <span className="en mt-0.5 text-[17px] font-bold text-brand">{c.en}</span> : <span className="mt-0.5 text-xs text-subtle">탭해서 영어 보기</span>}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : (
+              chunks.length > 0 && (
               <ul className="divide-y divide-line rounded-xl border border-line">
                 {chunks.map((c) => (
                   <li key={c.id} className="flex items-center gap-2 px-3 py-2" data-testid="pool-chunk">
@@ -177,6 +246,7 @@ export function PoolPanel() {
                   </li>
                 ))}
               </ul>
+              )
             )}
           </>
         )}

@@ -17,6 +17,7 @@ export function DialogueView({
   openRef,
   onOpen,
   bookmark,
+  onEditLine,
 }: {
   lines: DialogueLine[];
   sentences: KeySentence[];
@@ -30,6 +31,8 @@ export function DialogueView({
   onOpen?: (key: string | null) => void;
   /** 드래그해서 북마크 문장으로 저장할 때 출처 */
   bookmark?: { dialogueId: string; title: string };
+  /** ✏️ 줄 고치기 (수다 대화문만) */
+  onEditLine?: (lineId: string) => void;
 }) {
   const orderById = new Map(sentences.map((s) => [s.id, s.aiNumber ?? s.order]));
   const usefulRefs = new Set(useful?.items.map((x) => x.ref) ?? []);
@@ -110,7 +113,18 @@ export function DialogueView({
                   </ul>
                 )}
               </div>
+              {onEditLine && (
+                <button type="button" onClick={() => onEditLine(line.id)} className="mt-1 grid size-9 shrink-0 place-items-center rounded-full text-base text-subtle hover:bg-brand-soft hover:text-ink" aria-label={`${line.speaker} 줄 고치기`} title="이 줄 고치기" data-testid="line-edit">
+                  ✏️
+                </button>
+              )}
             </div>
+            {line.similar && (
+              <p className={`max-w-[85%] text-xs text-muted sm:max-w-[75%] ${isA ? 'ml-[42px]' : 'mr-[42px] text-right'}`} data-testid="line-similar">
+                <span className="font-semibold text-subtle">≈ 비슷한 표현 </span>
+                <span className="en">{line.similar}</span>
+              </p>
+            )}
             {open && <UsefulDetail item={open} lineId={line.id} lines={lines} onJump={jump} onClose={() => onOpen?.(null)} />}
           </li>
         );

@@ -1,6 +1,8 @@
 import { Link, useParams } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
-import { repos } from '@/repositories';
+import { contentStore, repos } from '@/repositories';
+import { canEditLines } from '@/services/dialogue/lineEdit';
+import { LineEditor } from '@/components/dialogue/LineEditor';
 import { useLiveData } from '@/hooks/useLiveData';
 import { useToast } from '@/hooks/useToast';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -44,6 +46,7 @@ export function DialogueDetailPage() {
 
   const useful = useUseful(data?.dialogue);
   const [openRef, setOpenRef] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   if (data === undefined) return <Loading />;
   if (data === null) return <NotFoundPage message="대화문을 찾을 수 없어요." />;
   const { dialogue, sentences, expressions, exprStates, progress, review, video } = data;
@@ -102,7 +105,21 @@ export function DialogueDetailPage() {
           </div>
 
           <Card className="p-4 sm:p-5">
-            <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys={highlight} useful={useful.model} openRef={openRef} onOpen={setOpenRef} bookmark={{ dialogueId: dialogue.id, title: dialogue.title }} />
+            <DialogueView lines={dialogue.lines} sentences={sentences} showKorean={showKorean} highlightKeys={highlight} useful={useful.model} openRef={openRef} onOpen={setOpenRef} bookmark={{ dialogueId: dialogue.id, title: dialogue.title }} onEditLine={canEditLines(dialogue) ? setEditing : undefined} />
+            {canEditLines(dialogue) && <p className="mt-3 text-xs text-subtle">✏️ 를 누르면 그 줄의 영어·해석·빈칸 표현·비슷한 표현을 직접 고칠 수 있어요 (AI 없음).</p>}
+            {editing && dialogue.lines.some((l) => l.id === editing) && (
+              <LineEditor
+                dialogue={dialogue}
+                lineId={editing}
+                onCancel={() => setEditing(null)}
+                onSave={async (next) => {
+                  if (await contentStore.replaceDialogue(next)) {
+                    setEditing(null);
+                    toast('고친 줄을 저장했어요 — 5단계 암기·복습에 바로 반영돼요');
+                  } else toast('대화문을 찾지 못해 저장하지 못했어요');
+                }}
+              />
+            )}
             <div className="mt-4 border-t border-line pt-3">
               {dialogue.generatedBy === 'ai' ? (
                 <UsefulPanel dialogue={dialogue} useful={useful} onOpen={(k) => {
