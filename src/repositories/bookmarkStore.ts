@@ -39,6 +39,8 @@ export interface BookmarkItem {
   review: ReviewState;
   /** 틀린 표현 보관함의 '틀린 줄'과 연결 (그 항목 id) */
   fromMistake?: string | null;
+  /** 표현 노트에서 직접 적은 뜻 (없으면 줄 해석을 쓴다) */
+  meaningKo?: string;
   /** 틀린 줄에서 자동으로 들어온 북마크 (드래그로 저장한 것이 아님) */
   autoFromMistake?: boolean;
   /** 마지막으로 반영한 틀린 시각 — 다시 틀리면 오늘 복습으로 */
@@ -97,6 +99,11 @@ export interface BookmarkStore {
   /** keepLevel: 표현을 보고 쓰는 연습(내 문장 만들기)은 단계를 바꾸지 않고 복습 간격만 */
   rate(id: string, rating: Rating, opts?: { keepLevel?: boolean }): Promise<BookmarkItem | null>;
   remove(id: string): Promise<void>;
+  /**
+   * 표현 노트 ✏️ — 고른 영어·뜻 고치기. 영어가 바뀌면 새 id로 옮긴다 (복습 단계·일정·저장한 날은 그대로).
+   * 고친 영어가 이미 있는 다른 북마크와 같으면 하나로 합친다 (merged: 그 북마크는 두고 이것은 뺀다).
+   */
+  edit(id: string, patch: { text: string; meaningKo: string }): Promise<{ ok: true; id: string; merged: boolean } | { ok: false; reason: 'empty' | 'missing' }>;
   /** 북마크 id → 학습 노트 (Chunk·상황 예문) */
   notes(): Promise<Record<string, BookmarkNote>>;
   setNotes(map: Record<string, Pick<BookmarkNote, 'chunks' | 'examples'>>, requestId: string, version: string): Promise<void>;
@@ -196,6 +203,34 @@ export function createBookmarkStore(db: StudyDatabase, now: () => Date = () => n
         const it = box.items[id];
         if (it) box.items[id] = { ...it, removedAt: t.toISOString(), updatedAt: t.toISOString() };
       }),
+    async edit(id, patch) {
+      const text = patch.text.replace(/\s+/g, ' ').trim().slice(0, BOOKMARK_TEXT_MAX);
+      const meaningKo = patch.meaningKo.replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!normKey(text)) return { ok: false as const, reason: 'empty' as const };
+      return update((box, t) => {
+        const cur = box.items[id];
+        if (!cur || cur.removedAt) return { ok: false as const, reason: 'missing' as const };
+        const iso = t.toISOString();
+        const at = cur.contextEn.toLowerCase().indexOf(text.toLowerCase());
+        const nid = bookmarkIdOf(text);
+        const next: BookmarkItem = { ...cur, id: nid, text, start: at, updatedAt: iso };
+        if (meaningKo) next.meaningKo = meaningKo;
+        else delete next.meaningKo;
+        if (nid === id) {
+          box.items[id] = next;
+          return { ok: true as const, id, merged: false };
+        }
+        box.items[id] = { ...cur, removedAt: iso, updatedAt: iso };
+        const other = box.items[nid];
+        if (other && !other.removedAt) {
+          box.items[nid] = { ...other, autoFromMistake: false, meaningKo: other.meaningKo || meaningKo || undefined, updatedAt: iso };
+          if (!box.items[nid].meaningKo) delete box.items[nid].meaningKo;
+          return { ok: true as const, id: nid, merged: true };
+        }
+        box.items[nid] = { ...next, autoFromMistake: false };
+        return { ok: true as const, id: nid, merged: false };
+      });
+    },
     async notes() {
       const v = (await db.appMeta.get(BOOKMARK_EXAMPLES_KEY))?.value as { items?: Record<string, BookmarkExampleEntry> } | undefined;
       const out: Record<string, BookmarkNote> = {};

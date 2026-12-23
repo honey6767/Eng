@@ -103,7 +103,7 @@ async function runSuite(label, contextOptions) {
   check('홈 로드', true);
   check('샘플 데이터 안내 배너 표시', await visible(page.getByText('샘플 데이터')));
   check('오늘의 대화문 = 이어서 학습할 대화문(저녁 메뉴 정하기)', await visible(page.getByTestId('today-dialogue').getByText('저녁 메뉴 정하기')));
-  check('모은 핵심 표현 = 10', await textIs(stat(page, '모은 핵심 표현'), 10));
+  check('모은 핵심 표현 = 10', await textIs(stat(page, '모은 표현'), 10));
   check('외운 대화문 = 1', await textIs(stat(page, '외운 대화문'), 1));
   check('오늘의 복습: 대화문 단위 안내', await visible(page.getByTestId('today-review').getByText('오늘의 복습')));
   check('오늘의 대화문: 5단계 암기 화면으로 바로 가는 버튼', ((await page.getByTestId('today-memorize').getAttribute('href')) ?? '').endsWith('/memorize'));
@@ -210,12 +210,12 @@ async function runSuite(label, contextOptions) {
   check('샘플 삭제 후 레코드 0', await textIs(page.getByTestId('total-records'), 0));
   await page.goto(BASE);
   await page.getByTestId('today-dialogue').waitFor();
-  check('샘플 삭제 후 홈 빈 상태', (await textIs(stat(page, '모은 핵심 표현'), 0)) && (await visible(page.getByText('학습할 대화문이 없어요'))));
+  check('샘플 삭제 후 홈 빈 상태', (await textIs(stat(page, '모은 표현'), 0)) && (await visible(page.getByText('학습할 대화문이 없어요'))));
   await checkOverflow('대시보드(빈 상태)');
   await page.screenshot({ path: `${SHOTS}/${label}-10-dashboard-empty.png`, fullPage: true });
   await page.reload();
   await page.getByTestId('today-dialogue').waitFor();
-  check('샘플 삭제 후 새로고침해도 자동 재생성 안 됨', await textIs(stat(page, '모은 핵심 표현'), 0));
+  check('샘플 삭제 후 새로고침해도 자동 재생성 안 됨', await textIs(stat(page, '모은 표현'), 0));
 
   await page.goto(`${BASE}/settings`);
   await page.getByRole('button', { name: '샘플 데이터 다시 넣기' }).click();

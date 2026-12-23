@@ -205,7 +205,7 @@ async function main() {
     await waitFor(async () => (await page.getByTestId('review-sentence').count()) > 0, 20, 250);
     check('홈: "오늘은 Day 3, Day 7를 복습할 차례입니다."', (await page.getByTestId('review-sentence').innerText()) === '오늘은 Day 3, Day 7를 복습할 차례입니다.', await page.getByTestId('review-sentence').innerText());
     const dueTexts = await page.getByTestId('review-due').allInnerTexts();
-    check('홈: 복습할 Day와 대화문·몇 번째 복습·밀린 날', dueTexts.length === 2 && /Day 3/.test(dueTexts[0]) && /1일 지남/.test(dueTexts[0]) && /Day 7/.test(dueTexts[1]) && /2번째 복습/.test(dueTexts[1]), dueTexts.map((t) => t.replace(/\n/g, ' ')).join(' | '));
+    check('홈: 복습할 Day와 대화문·몇 번째 복습 (밀린 날짜 대신 복습하기)', dueTexts.length === 2 && /Day 3/.test(dueTexts[0]) && /복습하기/.test(dueTexts[0]) && !/일 지남/.test(dueTexts.join(' ')) && /Day 7/.test(dueTexts[1]) && /2번째 복습/.test(dueTexts[1]), dueTexts.map((t) => t.replace(/\n/g, ' ')).join(' | '));
     check('홈: 아직 외우지 않은 대화문(Day 20)은 복습 대상 아님 · 오늘의 대화문으로', !(dueTexts.join(' ').includes('Day 20')) && /Day 20/.test(await page.getByTestId('today-dialogue').innerText()));
     await page.screenshot({ path: `${SHOTS}/final-01-home.png`, fullPage: true });
     await page.getByTestId('review-due').nth(1).click();

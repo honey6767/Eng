@@ -58,7 +58,7 @@ export function buildPool(input: PoolInput): PoolEntry[] {
     map.set(key, { key, text: t, ko: ko.trim(), sources: [source], count: u?.count ?? 0, lastUsedAt: u?.lastUsedAt ?? null, addedAt: at || '' });
   };
   for (const c of input.mine) if (!c.removedAt) add(c.en, c.ko, 'mine', c.createdAt);
-  for (const b of input.bookmarks) if (!b.removedAt && !b.autoFromMistake) add(b.text, '', 'bookmark', b.createdAt);
+  for (const b of input.bookmarks) if (!b.removedAt && !b.autoFromMistake) add(b.text, b.meaningKo ?? '', 'bookmark', b.createdAt);
   for (const f of input.favorites) if (f.isFavorite) add(f.text, f.meaningKo, 'bookmark', f.createdAt);
   for (const m of input.mistakes) if (!m.removedAt && m.kind !== 'line') add(m.text, m.meaningKo, 'wrong', m.createdAt);
   return [...map.values()];

@@ -1,5 +1,10 @@
-import { useEffect, useState } from 'react';
-import { repos } from '@/repositories';
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { bookmarkStore, poolStore, repos } from '@/repositories';
+import { buildFlipCards, FLIP_SOURCE_LABEL } from '@/services/notebook/notebook';
+import { FlipDeck } from '@/components/flip/FlipDeck';
+import { CollectedList } from '@/components/notebook/CollectedList';
+import { Button } from '@/components/ui/Button';
 import { useLiveData } from '@/hooks/useLiveData';
 import { useToast } from '@/hooks/useToast';
 import { WEAK_THRESHOLD } from '@/services/statsService';
@@ -12,19 +17,39 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { relativeDayLabel } from '@/utils/date';
 import { weaknessTone } from '@/utils/labels';
 
-type Filter = 'all' | 'weak' | 'favorite';
+type Filter = 'all' | 'weak' | 'favorite' | 'mine';
+/** 한 번에 뒤집는 카드 수 (약 1분) */
+const FLIP_LIMIT = 10;
 
 export function ExpressionsPage() {
   const toast = useToast();
-  const [filter, setFilter] = useState<Filter>('all');
+  const [params, setParams] = useSearchParams();
+  const [filter, setFilter] = useState<Filter>(params.get('tab') === 'mine' ? 'mine' : 'all');
   const [query, setQuery] = useState('');
-  const data = useLiveData(async () => {
-    const [expressions, states] = await Promise.all([repos.expressions.list(), repos.reviewStates.list('expression')]);
+  const flip = params.get('flip') === '1';
+  const flipRef = useRef<HTMLDivElement>(null);
+  const loaded = useLiveData(async () => {
+    const [expressions, states, mine, bookmarks] = await Promise.all([repos.expressions.list(), repos.reviewStates.list('expression'), poolStore.listChunks(), bookmarkStore.list()]);
     const stateById = new Map(states.map((s) => [s.itemId, s]));
-    return expressions.map((e) => ({ expr: e, state: stateById.get(e.id) }));
+    return { rows: expressions.map((e) => ({ expr: e, state: stateById.get(e.id) })), mine, bookmarks, flip: buildFlipCards({ mine, bookmarks, favorites: expressions }) };
   }, []);
+  useEffect(() => {
+    if (flip && loaded) flipRef.current?.scrollIntoView({ block: 'start' });
+  }, [flip, !!loaded]);
+  const setFlip = (on: boolean) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (on) n.set('flip', '1');
+        else n.delete('flip');
+        return n;
+      },
+      { replace: true },
+    );
 
-  if (!data) return <Loading />;
+  if (!loaded) return <Loading />;
+  const data = loaded.rows;
+  const collectedCount = loaded.mine.length + loaded.bookmarks.filter((b) => !b.autoFromMistake).length;
   const isWeak = (r: (typeof data)[number]) => r.expr.isMarkedDifficult || (r.state?.weakness ?? 0) >= WEAK_THRESHOLD;
   const q = query.trim().toLowerCase();
   const rows = data
@@ -34,7 +59,30 @@ export function ExpressionsPage() {
 
   return (
     <div>
-      <PageHeader title="표현 노트" description="여러 영상에서 배운 표현을 중복 없이 하나로 모아 학습 이력을 누적합니다." />
+      <PageHeader title="표현 노트" description="여러 영상에서 배운 표현과 내가 모은 표현(내 청크 · 북마크)을 한곳에서 보고 고쳐요." />
+
+      <div ref={flipRef} className="mb-4 scroll-mt-4">
+        <Card className="space-y-3 p-4" data-testid="note-flip-box">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="mr-auto min-w-0">
+              <p className="font-extrabold">🃏 한→영 뒤집어 보기</p>
+              <p className="text-xs text-muted">내 청크 · 북마크 · ☆ 즐겨찾기 표현 {loaded.flip.cards.length}장 · 한 번에 {FLIP_LIMIT}장씩 (약 1분)</p>
+            </div>
+            <Button size="sm" variant={flip ? 'secondary' : 'primary'} onClick={() => setFlip(!flip)} aria-pressed={flip} data-testid="note-flip-toggle">
+              {flip ? '닫기' : '🃏 시작'}
+            </Button>
+          </div>
+          {flip && (
+            <FlipDeck
+              prefix="note-flip"
+              limit={FLIP_LIMIT}
+              cards={loaded.flip.cards.map((c) => ({ id: c.id, en: c.en, ko: c.ko, koIsLine: c.koIsLine, tag: FLIP_SOURCE_LABEL[c.source] }))}
+              skipped={loaded.flip.skipped}
+              skippedLabel="뜻이 없는 표현"
+            />
+          )}
+        </Card>
+      </div>
 
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center">
         <div className="flex gap-1.5" role="tablist">
@@ -43,6 +91,7 @@ export function ExpressionsPage() {
               ['all', '전체', data.length],
               ['weak', '취약', data.filter(isWeak).length],
               ['favorite', '즐겨찾기', data.filter((r) => r.expr.isFavorite).length],
+              ['mine', '✍️ 내가 모은', collectedCount],
             ] as const
           ).map(([k, label, n]) => (
             <button
@@ -50,6 +99,7 @@ export function ExpressionsPage() {
               role="tab"
               aria-selected={filter === k}
               onClick={() => setFilter(k)}
+              data-testid={`note-tab-${k}`}
               className={`h-9 rounded-full px-3.5 text-sm font-semibold transition-colors ${
                 filter === k ? 'bg-ink text-white' : 'border border-line bg-surface text-muted hover:text-ink'
               }`}
@@ -68,7 +118,9 @@ export function ExpressionsPage() {
         />
       </div>
 
-      {rows.length === 0 ? (
+      {filter === 'mine' ? (
+        <CollectedList mine={loaded.mine} bookmarks={loaded.bookmarks} query={query} />
+      ) : rows.length === 0 ? (
         <Card>
           <EmptyState title="해당하는 표현이 없어요" />
         </Card>

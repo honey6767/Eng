@@ -1,5 +1,5 @@
-import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { contentStore, repos } from '@/repositories';
 import { daySeriesOf } from '@/services/days/daySeries';
 import { useLiveData } from '@/hooks/useLiveData';
@@ -65,6 +65,16 @@ export function VideosPage() {
     };
   }, []);
 
+  // 홈 '🎬 영상 고르기' → 영상 목록으로 바로
+  const { hash } = useLocation();
+  const ready = !!data;
+  useEffect(() => {
+    if (!ready || hash !== '#video-list') return;
+    // 위쪽 카드(대기열·준비 상태)가 늦게 그려져도 목록이 화면 위에 오도록 몇 번 맞춘다
+    const go = () => document.getElementById('video-list')?.scrollIntoView({ block: 'start' });
+    const timers = [0, 250, 700].map((ms) => window.setTimeout(go, ms));
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [ready, hash]);
   if (!data) return <Loading />;
   const playlistById = new Map(data.playlists.map((p) => [p.id, p]));
 
@@ -103,7 +113,7 @@ export function VideosPage() {
         </section>
       )}
 
-      <section>
+      <section id="video-list" className="scroll-mt-4">
         <SectionTitle action={<span className="text-sm text-muted">{rows.length}개</span>}>영상 목록</SectionTitle>
         <div className="mb-2 flex gap-1.5 overflow-x-auto" role="tablist" aria-label="Day·일반 영상 필터" data-testid="series-filter">
           {SERIES_FILTERS.map((f) => {

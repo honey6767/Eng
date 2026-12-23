@@ -3,6 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { contentStore, repos } from '@/repositories';
 import { canEditLines } from '@/services/dialogue/lineEdit';
 import { LineEditor } from '@/components/dialogue/LineEditor';
+import { ChunkStar, useCollected } from '@/components/dialogue/ChunkStar';
 import { useLiveData } from '@/hooks/useLiveData';
 import { useToast } from '@/hooks/useToast';
 import { PageHeader } from '@/components/layout/PageHeader';
@@ -47,6 +48,7 @@ export function DialogueDetailPage() {
   const useful = useUseful(data?.dialogue);
   const [openRef, setOpenRef] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const collected = useCollected();
   if (data === undefined) return <Loading />;
   if (data === null) return <NotFoundPage message="대화문을 찾을 수 없어요." />;
   const { dialogue, sentences, expressions, exprStates, progress, review, video } = data;
@@ -143,6 +145,7 @@ export function DialogueDetailPage() {
           {dialogue.chunkUsages && dialogue.chunkUsages.length > 0 && (
             <section data-testid="chunk-usages">
               <SectionTitle>사용한 Chunk와 뉘앙스</SectionTitle>
+              <p className="-mt-1 mb-2 text-xs text-subtle">☆를 누르면 드래그 없이 그 Chunk와 뜻이 내 청크 리스트에 깔끔하게 저장돼요. ★는 이미 모아 둔 표현이에요.</p>
               <ul className="space-y-2">
                 {dialogue.chunkUsages.map((u) => (
                   <li key={u.learningItemId}>
@@ -155,6 +158,7 @@ export function DialogueDetailPage() {
                         <Badge tone={u.dayNumber ? 'info' : 'neutral'}>
                           {dialogue.origin === 'notes' ? '표현 모음에서 고름' : dialogue.origin === 'chat' ? '수다에서 다듬음' : dialogue.origin === 'pool' ? '내 표현 풀에서 고름' : (u.dayNumber ? `Day ${u.dayNumber}` : '일반 영상') + (u.kind === 'extra' ? ' 문장에서 찾음' : '에서 배움')}
                         </Badge>
+                        <ChunkStar usage={u} collected={collected} />
                       </div>
                       <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
                         {u.meaningInContext && (

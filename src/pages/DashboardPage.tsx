@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useMemo, useState } from 'react';
-import { chatStore, contentStore, repos } from '@/repositories';
+import { bookmarkStore, chatStore, contentStore, poolStore, repos } from '@/repositories';
+import { normKey } from '@/repositories/mistakeStore';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence } from '@/services/dialogueReview';
 import { useLiveData } from '@/hooks/useLiveData';
 import { loadDashboardStats, type DashboardStats } from '@/services/statsService';
@@ -12,7 +13,7 @@ import { Icon } from '@/components/ui/Icon';
 import { Loading } from '@/components/ui/Loading';
 import { Toki, tokiProgress } from '@/components/brand/Toki';
 import { joinSegments } from '@/utils/text';
-import { toDateKey, weekdayKo } from '@/utils/date';
+import { toDateKey } from '@/utils/date';
 import { STEP_NAMES } from '@/utils/labels';
 
 /**
@@ -61,12 +62,19 @@ export function DashboardPage() {
         >
           <Toki stage={toki.current.stage} size={64} />
         </button>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="text-[15px] text-muted">{todayLabel()}</p>
           <p className="text-2xl font-extrabold tracking-tight text-balance" data-testid="home-cheer" aria-live="polite">
             {cheer}
           </p>
         </div>
+        <Link
+          to="/videos#video-list"
+          className="shrink-0 self-start rounded-full border border-line bg-surface px-3.5 py-2 text-sm font-bold text-ink hover:border-brand hover:text-brand"
+          data-testid="home-videos"
+        >
+          🎬 영상 고르기
+        </Link>
       </header>
 
       {hasSample && (
@@ -87,12 +95,12 @@ export function DashboardPage() {
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
         <TodayDialogueCard stats={stats} />
         <div className="flex flex-col gap-5">
-          <SmallGoalCard todayCount={stats.todayCount} />
           <TodayReviewCard />
+          <SmallGoalCard todayCount={stats.todayCount} />
         </div>
       </div>
 
-      <GrowthCard stats={stats} />
+      <GrowthLine stats={stats} />
     </div>
   );
 }
@@ -254,6 +262,20 @@ function TodayReviewCard() {
   const { due, upcoming } = sched;
   return (
     <Card className="flex flex-col gap-3 p-5" data-testid="today-review">
+      <Link
+        to="/expressions?flip=1"
+        className="flex items-center gap-3 rounded-2xl bg-brand px-4 py-4 text-white shadow-[0_4px_0_var(--color-brand-strong)] transition active:translate-y-[2px] active:shadow-[0_2px_0_var(--color-brand-strong)]"
+        data-testid="home-flip"
+      >
+        <span className="text-2xl" aria-hidden>
+          🃏
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[17px] font-extrabold">1분 한→영 뒤집어 보기</span>
+          <span className="block text-xs text-white/80">내 청크 · 북마크 · 즐겨찾기 표현 10장</span>
+        </span>
+        <Icon name="chevronRight" className="size-5 shrink-0" />
+      </Link>
       <p className="text-lg font-extrabold">오늘의 복습</p>
       {due.length > 0 ? (
         <>
@@ -273,7 +295,7 @@ function TodayReviewCard() {
                   </span>
                   <span className="shrink-0 text-right text-xs text-muted">
                     {x.reviewNo}번째 복습
-                    {x.overdueDays > 0 && <span className="block font-semibold text-warn">{x.overdueDays}일 지남</span>}
+                    <span className="block font-bold text-info">복습하기 ›</span>
                   </span>
                 </Link>
               </li>
@@ -281,9 +303,10 @@ function TodayReviewCard() {
           </ul>
         </>
       ) : upcoming.length > 0 ? (
-        <p className="rounded-2xl bg-canvas px-4 py-3 text-sm text-muted" data-testid="review-next-date">
+        <Link to={`/dialogues/${upcoming[0].dialogue.id}/memorize`} className="block rounded-2xl bg-canvas px-4 py-3 text-sm text-muted hover:bg-info-soft/60" data-testid="review-next-date">
           오늘 복습할 대화문은 없어요. 다음 복습은 <b className="text-ink">{reviewDateLabel(upcoming[0].dueAt)}</b> · {upcoming.filter((x) => x.dueAt.slice(0, 10) === upcoming[0].dueAt.slice(0, 10)).map((x) => x.label).join(', ')}
-        </p>
+          <span className="ml-1 font-bold text-info">미리 보기 ›</span>
+        </Link>
       ) : (
         <p className="rounded-2xl bg-canvas px-4 py-3 text-sm text-muted" data-testid="review-empty">
           아직 복습할 대화문이 없어요. 대화문을 5단계까지 외우면 1일 · 3일 · 7일 · 14일 · 30일 뒤 복습이 자동으로 잡혀요.
@@ -303,65 +326,38 @@ function TodayReviewCard() {
   );
 }
 
-function GrowthCard({ stats }: { stats: DashboardStats }) {
-  const max = Math.max(1, ...stats.weekly.map((d) => d.count));
+/** 나의 성장 기록 — 한 줄 요약 (모은 표현 = 영상 표현 + 내 청크 + 북마크, 같은 표현은 하나로) */
+function GrowthLine({ stats }: { stats: DashboardStats }) {
+  const collected = useLiveData(async () => {
+    const [expressions, mine, bookmarks] = await Promise.all([repos.expressions.list(), poolStore.listChunks(), bookmarkStore.list()]);
+    const keys = new Set<string>();
+    for (const e of expressions) keys.add(normKey(e.text));
+    for (const c of mine) keys.add(normKey(c.en));
+    for (const b of bookmarks) if (!b.autoFromMistake) keys.add(normKey(b.text));
+    keys.delete('');
+    return keys.size;
+  }, []);
   const items = [
     { label: '외운 대화문', value: stats.memorizedDialogues, unit: '개' },
-    { label: '모은 핵심 표현', value: stats.totalExpressions, unit: '개' },
-    { label: '이번 주 학습', value: stats.weekTotal, unit: '번' },
+    { label: '모은 표현', value: collected ?? stats.totalExpressions, unit: '개' },
+    { label: '이번 주', value: stats.weekTotal, unit: '번' },
   ];
   return (
-    <Card className="p-5 sm:p-6" data-testid="growth">
-      <div className="flex items-baseline justify-between gap-3">
-        <h2 className="text-lg font-extrabold">나의 성장 기록</h2>
-        <Link to="/collection" className="text-sm font-bold text-brand">
-          컬렉션 보기
-        </Link>
-      </div>
-      <div className="mt-4 grid gap-3 sm:grid-cols-[repeat(3,minmax(0,1fr))_minmax(0,1.4fr)]">
-        {items.map((it) => (
-          <div key={it.label} className="rounded-2xl bg-canvas p-4">
-            <p className="text-[13px] text-muted">{it.label}</p>
-            <p className="num mt-1 text-[28px] leading-none font-extrabold">
-              <span data-testid={`stat-${it.label}`}>{it.value.toLocaleString()}</span>
-              <span className="ml-1 text-sm font-semibold text-muted">{it.unit}</span>
-            </p>
-          </div>
-        ))}
-        <div className="rounded-2xl bg-canvas p-4">
-          <p className="text-[13px] text-muted">최근 7일 · 쉬는 날은 표시하지 않아요</p>
-          <div
-            className="mt-2 flex h-16 items-end gap-1.5"
-            role="img"
-            aria-label={`최근 7일 학습: ${stats.weekly.filter((d) => d.count > 0).map((d) => `${weekdayKo(d.date)} ${d.count}번`).join(', ') || '아직 없음'}`}
-          >
-            {stats.weekly.map((d, i) => (
-              <div key={d.date} className="flex h-full flex-1 flex-col items-center justify-end gap-1">
-                {d.count > 0 && (
-                  <div
-                    className={`w-full max-w-6 rounded-lg ${i === stats.weekly.length - 1 ? 'bg-brand' : 'bg-brand-tint'}`}
-                    style={{ height: `${Math.max(14, (d.count / max) * 100)}%` }}
-                  />
-                )}
-                <span className={`text-[10px] ${i === stats.weekly.length - 1 ? 'font-bold text-ink' : 'text-subtle'}`}>
-                  {i === stats.weekly.length - 1 ? '오늘' : weekdayKo(d.date)}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-      {stats.weakExpressions > 0 && (
-        <Link
-          to="/expressions"
-          className="mt-3 flex items-center gap-2 rounded-2xl bg-peach/60 px-4 py-3 text-sm font-semibold text-peach-ink hover:bg-peach"
-          data-testid="weak-count"
-        >
-          <Icon name="sparkle" className="size-4" />
-          다시 만나면 좋은 표현 {stats.weakExpressions}개 — 조금씩 내 것으로 만들어요
-          <Icon name="chevronRight" className="ml-auto size-4" />
-        </Link>
-      )}
-    </Card>
+    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-2xl bg-surface px-4 py-3 text-sm text-muted ring-1 ring-line" data-testid="growth">
+      <span className="font-bold text-ink">나의 성장</span>
+      {items.map((it, i) => (
+        <span key={it.label}>
+          {i > 0 && <span className="mr-2 text-subtle">·</span>}
+          {it.label}{' '}
+          <b className="num text-ink" data-testid={`stat-${it.label}`}>
+            {it.value.toLocaleString()}
+          </b>
+          {it.unit}
+        </span>
+      ))}
+      <Link to="/collection" className="ml-auto font-bold text-brand">
+        컬렉션 ›
+      </Link>
+    </p>
   );
 }

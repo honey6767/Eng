@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { FlipDeck } from '@/components/flip/FlipDeck';
 import { poolStore } from '@/repositories';
 import type { MyChunk, PoolDraft } from '@/repositories/poolStore';
 import { MY_CHUNK_MAX } from '@/repositories/poolStore';
@@ -41,10 +42,8 @@ export function PoolPanel() {
   const [error, setError] = useState<string | null>(null);
   const [usage, setUsage] = useState<AiUsageResponse | null | undefined>(undefined);
   const [showChunks, setShowChunks] = useState(false);
-  // 🃏 한→영 뒤집어 보기 (AI 없음) — 뜻이 있는 내 청크만, 섞은 순서
+  // 🃏 한→영 뒤집어 보기 (AI 없음) — 뜻이 있는 내 청크만
   const [flip, setFlip] = useState(false);
-  const [flipOrder, setFlipOrder] = useState<string[]>([]);
-  const [opened, setOpened] = useState<string[]>([]);
 
   const reload = async () => {
     const [p, c] = await Promise.all([loadPool(), poolStore.listChunks()]);
@@ -62,21 +61,6 @@ export function PoolPanel() {
     void fetchAiUsage().then(setUsage);
   }, []);
 
-  const flipCards = useMemo(() => {
-    const withKo = chunks.filter((c) => c.ko);
-    const rank = new Map(flipOrder.map((id, i) => [id, i]));
-    return [...withKo].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
-  }, [chunks, flipOrder]);
-  const startFlip = () => {
-    const ids = chunks.map((c) => c.id);
-    for (let i = ids.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-    }
-    setFlipOrder(ids);
-    setOpened([]);
-    setFlip(true);
-  };
   const sorted = useMemo(() => [...(pool ?? [])].sort(byTurn), [pool]);
   if (!pool) return <Loading />;
   const round = poolRound(pool);
@@ -189,48 +173,13 @@ export function PoolPanel() {
             )}
             {chunks.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" variant={flip ? 'secondary' : 'soft'} onClick={() => (flip ? setFlip(false) : startFlip())} data-testid="pool-flip-toggle" aria-pressed={flip}>
+                <Button size="sm" variant={flip ? 'secondary' : 'soft'} onClick={() => setFlip(!flip)} data-testid="pool-flip-toggle" aria-pressed={flip}>
                   {flip ? '목록으로' : '🃏 한→영 뒤집어 보기'}
                 </Button>
-                {flip && (
-                  <>
-                    <Button size="sm" variant="ghost" onClick={startFlip} data-testid="pool-flip-shuffle">
-                      🔀 섞기
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setOpened([])} data-testid="pool-flip-reset">
-                      모두 가리기
-                    </Button>
-                  </>
-                )}
               </div>
             )}
             {flip && chunks.length > 0 ? (
-              <div className="space-y-2" data-testid="pool-flip">
-                <p className="text-xs text-subtle">
-                  한국어 뜻을 보고 영어를 떠올린 뒤 카드를 탭해요 · 뒤집은 카드 <b data-testid="pool-flip-count">{opened.length}</b>/{flipCards.length}
-                  {chunks.length > flipCards.length && <span data-testid="pool-flip-skipped"> · 뜻을 안 적은 표현 {chunks.length - flipCards.length}개는 빠져요</span>}
-                </p>
-                <ul className="grid gap-2 sm:grid-cols-2">
-                  {flipCards.map((c) => {
-                    const on = opened.includes(c.id);
-                    return (
-                      <li key={c.id}>
-                        <button
-                          type="button"
-                          onClick={() => setOpened((o) => (on ? o.filter((x) => x !== c.id) : [...o, c.id]))}
-                          className={`flex min-h-[76px] w-full flex-col items-start justify-center rounded-2xl border px-4 py-3 text-left transition ${on ? 'border-brand bg-brand-soft/50' : 'border-line bg-surface hover:border-brand'}`}
-                          data-testid="pool-flip-card"
-                          data-open={on ? '1' : '0'}
-                          aria-label={on ? `${c.ko} — ${c.en}` : `${c.ko} — 탭해서 영어 보기`}
-                        >
-                          <span className={on ? 'text-sm text-muted' : 'text-[16px] font-semibold'}>{c.ko}</span>
-                          {on ? <span className="en mt-0.5 text-[17px] font-bold text-brand">{c.en}</span> : <span className="mt-0.5 text-xs text-subtle">탭해서 영어 보기</span>}
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
+              <FlipDeck prefix="pool-flip" cards={chunks.filter((c) => c.ko).map((c) => ({ id: c.id, en: c.en, ko: c.ko }))} skipped={chunks.filter((c) => !c.ko).length} />
             ) : (
               chunks.length > 0 && (
               <ul className="divide-y divide-line rounded-xl border border-line">

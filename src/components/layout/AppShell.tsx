@@ -43,10 +43,12 @@ const navClass = (active: boolean, size: 'lg' | 'sm' = 'lg') =>
   }`;
 
 export function AppShell() {
-  const { pathname } = useLocation();
+  const { pathname, hash } = useLocation();
 
   useEffect(() => {
-    window.scrollTo(0, 0);
+    // #위치가 있으면 그 화면이 직접 스크롤한다 (예: 홈 → 영상 목록)
+    if (!hash) window.scrollTo(0, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pathname]);
   // 앱 준비가 끝난 뒤(이 화면이 보일 때) 자동 동기화 시작 — 켜지 않은 기기는 아무것도 보내지 않는다
   useEffect(() => startAutoSync(), []);

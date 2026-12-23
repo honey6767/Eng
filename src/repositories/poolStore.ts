@@ -54,6 +54,11 @@ export interface PoolStore {
   /** 추가 — 이미 있으면 'exists' (지운 표현을 다시 적으면 되살림) */
   addChunk(en: string, ko: string): Promise<{ ok: true; chunk: MyChunk; revived: boolean } | { ok: false; reason: 'empty' | 'too_long' | 'exists' }>;
   removeChunk(id: string): Promise<void>;
+  /**
+   * 고치기 — 영어가 바뀌면 새 비교 키로 옮긴다 (처음 모은 날은 그대로).
+   * 고친 영어가 이미 있는 다른 표현과 같으면 하나로 합친다 (merged: 그 표현은 두고, 뜻이 비었으면 채움).
+   */
+  editChunk(id: string, en: string, ko: string): Promise<{ ok: true; chunk: MyChunk; merged: boolean } | { ok: false; reason: 'empty' | 'too_long' | 'missing' }>;
   usage(): Promise<Record<string, PoolUsage>>;
   /** 대화문 하나에 쓴 표현들 기록 (횟수 +1 · 마지막 사용일) */
   recordUse(entries: { key: string; text: string }[], dialogueId: string): Promise<void>;
@@ -96,6 +101,33 @@ export function createPoolStore(db: StudyDatabase, now: () => Date = () => new D
         const cur = box.items[id];
         if (cur && !cur.removedAt) box.items[id] = { ...cur, removedAt: t, updatedAt: t };
       }),
+    editChunk: async (id, enRaw, koRaw) => {
+      const en = enRaw.replace(/\s+/g, ' ').trim();
+      const ko = koRaw.replace(/\s+/g, ' ').trim().slice(0, MY_CHUNK_KO_MAX);
+      if (!normKey(en)) return { ok: false, reason: 'empty' };
+      if (en.length > MY_CHUNK_MAX) return { ok: false, reason: 'too_long' };
+      let out: { ok: true; chunk: MyChunk; merged: boolean } | { ok: false; reason: 'missing' } = { ok: false, reason: 'missing' };
+      await update<MyChunk>(MY_CHUNKS_KEY, (box, t) => {
+        const cur = box.items[id];
+        if (!cur || cur.removedAt) return;
+        const nid = myChunkIdOf(en);
+        if (nid === id) {
+          box.items[id] = { ...cur, en, ko, updatedAt: t };
+          out = { ok: true, chunk: box.items[id], merged: false };
+          return;
+        }
+        const other = box.items[nid];
+        box.items[id] = { ...cur, removedAt: t, updatedAt: t };
+        if (other && !other.removedAt) {
+          box.items[nid] = { ...other, ko: other.ko || ko, updatedAt: t };
+          out = { ok: true, chunk: box.items[nid], merged: true };
+        } else {
+          box.items[nid] = { id: nid, en, ko, removedAt: null, createdAt: cur.createdAt, updatedAt: t };
+          out = { ok: true, chunk: box.items[nid], merged: false };
+        }
+      });
+      return out;
+    },
     usage: async () => (await read<PoolUsage>(POOL_USAGE_KEY)).items,
     recordUse: (entries, dialogueId) =>
       update<PoolUsage>(POOL_USAGE_KEY, (box, t) => {

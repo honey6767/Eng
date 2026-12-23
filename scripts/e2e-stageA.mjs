@@ -125,7 +125,7 @@ async function suite(label, device, isPortrait) {
   check('홈: 작은 목표 (실패 표현 없음)', await visible(page.getByTestId('small-goal')));
   const reviewCard = page.getByTestId('today-review');
   check('홈: 오늘의 복습 — 대화문 단위(오늘 복습할 Day 또는 다음 복습일 안내)', (await visible(reviewCard.getByText('오늘의 복습'))) && (await reviewCard.locator('[data-testid="review-sentence"], [data-testid="review-next-date"], [data-testid="review-empty"]').count()) === 1);
-  check('홈: 성장 기록 (외운 대화문·모은 핵심 표현·이번 주)', (await visible(page.getByTestId('stat-외운 대화문'))) && (await visible(page.getByTestId('stat-모은 핵심 표현'))) && (await visible(page.getByTestId('stat-이번 주 학습'))));
+  check('홈: 성장 기록 한 줄 (외운 대화문·모은 표현·이번 주)', (await visible(page.getByTestId('stat-외운 대화문'))) && (await visible(page.getByTestId('stat-모은 표현'))) && (await visible(page.getByTestId('stat-이번 주'))));
   const cheer1 = await page.getByTestId('home-cheer').textContent();
   await page.getByRole('button', { name: '톡이에게 다른 응원 듣기' }).click();
   const cheer2 = await page.getByTestId('home-cheer').textContent();
