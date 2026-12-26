@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { speakStore } from '@/repositories';
 import {
@@ -7,17 +7,19 @@ import {
   chunkSpan,
   finishSpeak,
   loadSpeakSession,
-  missionExamples,
   SPEAK_GRADE_LABEL,
   SPEAK_INTERVALS,
-  SPEAK_SECONDS,
+  SPEAK_GOAL_SECONDS,
+  SPEAK_REVEAL_SECONDS,
+  CUSHIONS,
   usedChunk,
   type SpeakCard,
   type SpeakGrade,
   type SpeakQuestion,
   type SpeakSession,
 } from '@/services/speak';
-import { MISSIONS, missionPhrase, type MissionKind } from '@/services/notebook/notebook';
+import type { Mission } from '@/services/mission/mission';
+import { MissionBox } from '@/components/mission/MissionBox';
 import { recognitionSupported, speakEnglish, ttsSupported, useRecognition } from '@/hooks/useSpeech';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -43,7 +45,7 @@ export function SpeakPage() {
   const [phase, setPhase] = useState<Phase>('intro');
   const [index, setIndex] = useState(0);
   const [grades, setGrades] = useState<Record<string, SpeakGrade>>({});
-  const [twists, setTwists] = useState<{ card: SpeakCard; mission: MissionKind }[]>([]);
+  const [twists, setTwists] = useState<{ card: SpeakCard; mission: Mission }[]>([]);
   const [mine, setMine] = useState<{ question: SpeakQuestion; use: SpeakCard[] }[]>([]);
   const finished = useRef(false);
 
@@ -185,7 +187,7 @@ function Intro({ session, onStart }: { session: SpeakSession; onStart: () => voi
       </div>
       <ul className="space-y-1.5 text-[15px]">
         <li>
-          <b>① 순발력</b> — 한국어를 보고 {SPEAK_SECONDS}초 안에 영어로 말한 뒤 정답 확인
+          <b>① 순발력</b> — 한국어를 보고 {SPEAK_GOAL_SECONDS}초 안에 영어로 말하기 (막히면 쿠션어로 시간 벌기 · {SPEAK_REVEAL_SECONDS}초에 정답 공개)
         </li>
         <li>
           <b>② 바꿔 말하기</b> — 같은 표현으로 과거형·의문문·because·부정문
@@ -272,7 +274,8 @@ function MicBox({ chunks, children }: { chunks: string[]; children?: ReactNode }
 function RecallCard({ card, no, total, onGrade }: { card: SpeakCard; no: number; total: number; onGrade: (g: SpeakGrade) => Promise<void> }) {
   const [shown, setShown] = useState(false);
   const [hint, setHint] = useState(false);
-  const [left, setLeft] = useState(SPEAK_SECONDS * 10);
+  // 0.1초 단위로 남은 시간 (10초에 정답 자동 공개, 목표는 5초)
+  const [left, setLeft] = useState(SPEAK_REVEAL_SECONDS * 10);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (shown) return;
@@ -280,7 +283,10 @@ function RecallCard({ card, no, total, onGrade }: { card: SpeakCard; no: number;
     return () => window.clearInterval(t);
   }, [shown]);
   const reveal = useCallback(() => setShown(true), []);
-  const timeUp = left === 0;
+  const overGoal = left <= (SPEAK_REVEAL_SECONDS - SPEAK_GOAL_SECONDS) * 10;
+  useEffect(() => {
+    if (left === 0 && !shown) setShown(true);
+  }, [left, shown]);
   return (
     <Card className="space-y-4 p-6" data-testid="speak-card" data-round="recall">
       <div className="flex items-center justify-between text-sm text-muted">
@@ -305,25 +311,31 @@ function RecallCard({ card, no, total, onGrade }: { card: SpeakCard; no: number;
         </p>
       )}
       {!shown && (
-        <div
-          className="h-2 overflow-hidden rounded-full bg-canvas"
-          role="progressbar"
-          aria-label="생각 시간"
-          aria-valuenow={Math.ceil(left / 10)}
-          aria-valuemax={SPEAK_SECONDS}
-          data-testid="speak-timer"
-        >
-          <div className={`h-full rounded-full transition-[width] duration-100 ${timeUp ? 'bg-warn' : 'bg-brand'}`} style={{ width: `${(left / (SPEAK_SECONDS * 10)) * 100}%` }} />
+        <div className="space-y-1.5">
+          <p className={`text-sm font-bold ${overGoal ? 'text-warn' : 'text-brand'}`} data-testid="speak-goal">
+            {overGoal ? `괜찮아요, 쿠션어로 시간을 벌며 끝까지 말해 봐요 — ${Math.ceil(left / 10)}초 뒤 정답이 열려요` : `⏱ ${SPEAK_GOAL_SECONDS}초 안에 말해 보기`}
+          </p>
+          <div
+            className="relative h-2 overflow-hidden rounded-full bg-canvas"
+            role="progressbar"
+            aria-label="생각 시간"
+            aria-valuenow={Math.ceil(left / 10)}
+            aria-valuemax={SPEAK_REVEAL_SECONDS}
+            data-testid="speak-timer"
+          >
+            <div className={`h-full rounded-full transition-[width] duration-100 ${overGoal ? 'bg-warn' : 'bg-brand'}`} style={{ width: `${(left / (SPEAK_REVEAL_SECONDS * 10)) * 100}%` }} />
+            <span className="absolute inset-y-0 w-0.5 bg-ink/30" style={{ left: `${((SPEAK_REVEAL_SECONDS - SPEAK_GOAL_SECONDS) / SPEAK_REVEAL_SECONDS) * 100}%` }} aria-hidden />
+          </div>
         </div>
       )}
+      {!shown && <Cushions />}
       <MicBox chunks={[card.chunk]}>
         {!shown && (
           <Button size="sm" onClick={reveal} data-testid="speak-reveal">
-            {timeUp ? '시간 끝 — 정답 보기' : '말했어요 · 정답 보기'}
+            정답 보기
           </Button>
         )}
       </MicBox>
-      {!shown && timeUp && <p className="text-sm font-semibold text-warn">시간이 지났어요. 떠오른 만큼 말해 보고 정답을 확인해요.</p>}
       {shown && (
         <div className="space-y-3" data-testid="speak-revealed">
           <div className="rounded-2xl bg-brand-soft/60 px-4 py-3">
@@ -356,48 +368,45 @@ function RecallCard({ card, no, total, onGrade }: { card: SpeakCard; no: number;
   );
 }
 
-function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; mission: MissionKind }; no: number; total: number; onNext: () => void }) {
-  const [shown, setShown] = useState(false);
-  const m = MISSIONS.find((x) => x.kind === item.mission)!;
-  const pats = useMemo(() => missionExamples(item.mission, item.card.chunk), [item]);
+function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; mission: Mission }; no: number; total: number; onNext: () => void }) {
   return (
     <Card className="space-y-4 p-6" data-testid="speak-card" data-round="twist">
       <p className="text-sm font-bold">
         ② 바꿔 말하기 {no}/{total}
       </p>
-      <p className="en text-[22px] font-extrabold">{item.card.chunk}</p>
-      {item.card.chunkKo && <p className="-mt-3 text-sm text-muted">{item.card.chunkKo}</p>}
-      <p>
-        <span className="rounded-full bg-butter px-3 py-1.5 text-sm font-bold text-butter-ink" data-testid="speak-mission" data-kind={item.mission}>
-          🎯 {m.label}
-        </span>
-      </p>
-      <MicBox chunks={[item.card.chunk]}>
-        {!shown && (
-          <Button size="sm" onClick={() => setShown(true)} data-testid="speak-reveal">
-            말했어요 · 예시 보기
-          </Button>
-        )}
-      </MicBox>
-      {shown && (
-        <div className="space-y-2" data-testid="speak-revealed">
-          <ul className="space-y-1 rounded-2xl bg-brand-soft/60 px-4 py-3">
-            {pats.map((t) => (
-              <li key={t} className="en text-[17px] font-semibold" data-testid="speak-pattern">
-                {t}
-              </li>
-            ))}
-          </ul>
-          <p className="text-xs text-subtle">(패턴 예시 — 동사 모양·어순은 표현에 맞게 바꿔 말해요)</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <ListenButton text={pats[0]} />
-            <Button className="ml-auto" onClick={onNext} data-testid="speak-next">
-              다음
-            </Button>
-          </div>
-        </div>
-      )}
+      <div>
+        <p className="en text-[22px] font-extrabold">{item.card.chunk}</p>
+        {item.card.chunkKo && <p className="text-sm text-muted">{item.card.chunkKo}</p>}
+      </div>
+      <p className="text-sm font-semibold">이 표현을 넣어서, 아래 미션대로 말해요</p>
+      <MissionBox prefix="speak" initial={item.mission} />
+      <MicBox chunks={[item.card.chunk]} />
+      <Button className="w-full" onClick={onNext} data-testid="speak-next">
+        {no < total ? '다음' : '③ 내 얘기로 대답으로'}
+      </Button>
     </Card>
+  );
+}
+
+/** 생각하는 동안 시간 벌기 — 누르면 소리로 들려줌 */
+function Cushions() {
+  return (
+    <div className="space-y-1.5" data-testid="speak-cushions">
+      <p className="text-xs font-semibold text-subtle">막히면 이렇게 시간 벌기 — 입으로 먼저 뱉어 봐요</p>
+      <div className="flex flex-wrap gap-1.5">
+        {CUSHIONS.map((c) => (
+          <button
+            key={c.en}
+            type="button"
+            onClick={() => speakEnglish(c.en)}
+            className="rounded-full border border-line bg-surface px-3 py-1.5 text-left text-sm hover:border-brand"
+            data-testid="speak-cushion"
+          >
+            <span className="en font-semibold">{c.en}</span> <span className="text-xs text-muted">{c.ko}</span>
+          </button>
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -451,9 +460,8 @@ function MineCard({ item, no, total, onNext }: { item: { question: SpeakQuestion
                 So … <b>{item.use[1].chunk}</b> …
               </>
             )}
-            {item.use[1] ? ` And then, I ${missionPhrase(item.use[1].chunk)} …` : ''}
           </p>
-          <p className="mt-1 text-xs text-subtle">(패턴 예시 — 내 얘기로 바꿔 말해요)</p>
+          <p className="mt-1 text-xs text-subtle">(답변 틀 — … 자리를 내 얘기로 채우고, 표현은 문장에 맞게 바꿔 말해요)</p>
         </div>
       )}
       <Button className="w-full" onClick={onNext} data-testid="speak-next">

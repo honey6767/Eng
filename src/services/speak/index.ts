@@ -80,3 +80,30 @@ export async function finishSpeak(cardCount: number, dialogueId: string | null, 
   });
   await speakStore.mark(date, 'speak', 'done');
 }
+
+export interface TodayChunks {
+  dialogueTitle: string | null;
+  chunks: { chunk: string; ko: string }[];
+}
+
+/**
+ * 오늘의 수다에서 '오늘 꼭 써먹을 청크' (AI 없음)
+ * 오늘 5단계로 공부한 대화문(가장 최근) → 없으면 최근에 외운 대화문에서 표현 최대 max개.
+ */
+export async function loadTodayChunks(max = 2, now = new Date()): Promise<TodayChunks> {
+  const today = toDateKey(now);
+  const logs = (await repos.studyLogs.listSince(today)).filter((l) => l.date === today && l.activity === 'dialogue_step');
+  let id = [...logs].sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0]?.itemId ?? null;
+  if (!id) {
+    const progress = await repos.dialogueProgress.list();
+    id = progress.filter((p) => p.highestCompletedStep >= 1).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.dialogueId ?? null;
+  }
+  if (!id) return { dialogueTitle: null, chunks: [] };
+  const s = await loadSpeakSession(id, now);
+  const seen = new Set<string>();
+  const chunks = s.cards
+    .filter((c) => c.dialogueId === id && !c.whole && !seen.has(c.key) && seen.add(c.key))
+    .slice(0, max)
+    .map((c) => ({ chunk: c.chunk, ko: c.chunkKo }));
+  return { dialogueTitle: s.titles[0] ?? null, chunks };
+}

@@ -135,32 +135,6 @@ export function mergeMineIntoBookmarks(
   return out;
 }
 
-// ─────────────────────────────────────────────
-// 🃏 뒤집기 카드 변형 미션 (AI 없음 · 채점 없음) — 표현을 끼워 넣은 간단한 틀만 보여 준다
-// ─────────────────────────────────────────────
-
-export type MissionKind = 'past' | 'question' | 'because' | 'negative';
-export const MISSIONS: { kind: MissionKind; label: string; templates: string[] }[] = [
-  { kind: 'past', label: '과거형으로 말해 보기', templates: ['Yesterday, I {p} ...', 'I {p} last night.'] },
-  { kind: 'question', label: '의문문으로 물어보기', templates: ['Do you ever {p}?', 'Did you {p}?'] },
-  { kind: 'because', label: 'because 붙여서 길게', templates: ['I {p} because I was really tired.'] },
-  { kind: 'negative', label: '부정문으로 말하기', templates: ["I couldn't {p}.", "I didn't {p}."] },
-];
-
-/** 틀에 끼울 표현 — 앞의 주어(I·you…)와 끝 문장부호를 떼고, I가 아니면 첫 글자를 소문자로 */
-export function missionPhrase(en: string): string {
-  let p = en.replace(/\s+/g, ' ').trim().replace(/[.!?…]+$/u, '').trim();
-  p = p.replace(/^(i|you|we|they|he|she)\s+(?=\S)/i, '');
-  if (!/^I\b/.test(p)) p = p.charAt(0).toLowerCase() + p.slice(1);
-  return p;
-}
-
-/** 미션 틀에 표현을 끼운 패턴 예시 (문법 분석 없음) */
-export function missionExamples(kind: MissionKind, en: string): string[] {
-  const p = missionPhrase(en);
-  return (MISSIONS.find((m) => m.kind === kind)?.templates ?? []).map((t) => t.replace('{p}', p));
-}
-
 /** 대화문 줄들 중 이 표현이 들어 있는 첫 줄 (내 청크·즐겨찾기의 원문 예문 찾기) */
 export function lineWith(lines: { en: string; ko?: string }[], text: string): { en: string; ko?: string } | undefined {
   const k = ` ${normKey(text)} `;

@@ -414,7 +414,7 @@ function SpeakStep({ due, ready }: { due: number; ready: boolean }) {
       <ol className="grid gap-2 text-sm sm:grid-cols-3">
         <li className="rounded-2xl bg-canvas px-3 py-2.5">
           <b>① 순발력</b>
-          <span className="block text-muted">한국어 → 6초 안에 영어로</span>
+          <span className="block text-muted">한국어 → 5초 목표로 영어로</span>
         </li>
         <li className="rounded-2xl bg-canvas px-3 py-2.5">
           <b>② 바꿔 말하기</b>

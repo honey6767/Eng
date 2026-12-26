@@ -6,6 +6,7 @@ import type { ChatMessage, ChatSession } from '@/repositories/chatStore';
 import type { AiUsageResponse } from '@/types/aiApi';
 import { DialoguePreview } from '@/components/chat/DialoguePreview';
 import { PoolPanel } from '@/components/chat/PoolPanel';
+import { TodayChunkStrip } from '@/components/chat/TodayChunkStrip';
 import { toDateKey } from '@/utils/date';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -145,6 +146,13 @@ export function ChatPage() {
           </button>
         ))}
       </div>
+
+      {mode === 'topic' && (
+        <TodayChunkStrip
+          said={(session?.messages ?? []).filter((m) => m.role === 'me').map((m) => m.text).join(' ')}
+          onUse={session && !isFinished(session) && !busy ? (chunk) => setText((t) => (t.trim() ? `${t.trimEnd()} ${chunk}` : chunk)) : undefined}
+        />
+      )}
 
       {mode === 'pool' ? (
         <PoolPanel />

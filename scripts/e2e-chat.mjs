@@ -103,12 +103,23 @@ try {
   await page.getByTestId('chat-room').waitFor();
   check('주제를 고르면 대화 시작 · 친구가 주제 질문으로 먼저 (앱 기본 대사)', (await page.getByTestId('chat-topic-title').innerText()).includes(topicText.split('\n')[0]) && (await page.locator('[data-testid="chat-msg"][data-role="friend"]').first().getAttribute('data-local')) === '1' && aiTasks.length === 0);
   check('표현 배지·미션 없음', (await page.getByTestId('chat-badge').count()) === 0 && (await page.getByTestId('chat-badges').count()) === 0);
+  const todayChunks = await page.getByTestId('chat-today-chunk').allInnerTexts();
+  check('📌 오늘 꼭 써먹을 청크 1~2개 + 🎭 한 줄 상황극 태그 (위에 고정)', todayChunks.length >= 1 && todayChunks.length <= 2 && /🎭 .+듯이/.test(await page.getByTestId('chat-situation').innerText()) && (await page.getByTestId('chat-today').evaluate((el) => getComputedStyle(el).position)) === 'sticky', todayChunks.join(' | ').replace(/\n/g, ' '));
+  const sit1 = await page.getByTestId('chat-situation').innerText();
+  await page.getByTestId('chat-situation-next').tap();
+  check('🎭 ↻ 다른 상황극', (await page.getByTestId('chat-situation').innerText()) !== sit1);
+  const firstChunk = await page.getByTestId('chat-today-chunk').first().locator('.en').innerText();
+  await page.getByTestId('chat-input').fill('Honestly,');
+  await page.getByTestId('chat-today-chunk').first().tap();
+  check('청크 배지를 누르면 입력칸에 바로 끼워짐', (await page.getByTestId('chat-input').inputValue()) === `Honestly, ${firstChunk}`, await page.getByTestId('chat-input').inputValue());
+  check('아직 안 썼으면 ✓ 없음', (await page.getByTestId('chat-today-chunk').first().getAttribute('data-used')) === '0');
   check('입력칸 맞춤법 검사 꺼짐', (await page.getByTestId('chat-input').evaluate((el) => el.spellcheck)) === false);
   await say(page, 'I think I go to pilates after work maybe.', 1);
   await say(page, '음 7시쯤? I am so tired today though.', 2);
   check('친구 대답 (AI) · 첨삭·별점 없음', (await page.locator('[data-testid="chat-msg"][data-role="friend"][data-local="0"]').count()) === 2 && (await page.getByTestId('chat-feedback').count()) === 0 && (await page.getByTestId('chat-turn').innerText()).includes('3/3'));
   await page.screenshot({ path: `${SHOTS}/chat-03-talk.png` });
-  await say(page, 'Maybe I will just chill at home and order chicken.', 3);
+  await say(page, `Maybe I will just chill at home and ${firstChunk.replace(/[.!?]+$/, '')}.`, 3);
+  check('보낸 말에 청크를 쓰면 배지에 ✓', (await page.getByTestId('chat-today-chunk').first().getAttribute('data-used')) === '1');
   check('대화 3회 = AI 요청 3회 (가벼운 모델)', aiTasks.filter((t) => t === 'chat').length === 3, aiTasks.join(','));
 
   // ── 원어민 버전 ──

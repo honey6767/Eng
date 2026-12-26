@@ -189,21 +189,31 @@ try {
   const c = cards.filter({ hasText: '스르르 잠들다' });
   await c.tap();
   check('탭하면 영어', (await c.getAttribute('data-open')) === '1' && /drift off/.test(await c.innerText()) && (await page.getByTestId('note-flip-count').innerText()) === '1');
-  // 변형 미션 · 예문 힌트
+  // 3단 랜덤 변형 미션 · 힌트 예문
   const li = page.locator('li', { has: c });
   const mission = li.getByTestId('note-flip-mission');
-  const kinds = ['past', 'question', 'because', 'negative'];
-  const k1 = await mission.getAttribute('data-kind');
-  check('정답을 보면 변형 미션 배지 1개 (과거형·의문문·because·부정문 중)', kinds.includes(k1) && (await li.getByTestId('note-flip-mission-label').count()) === 1 && /과거형으로 말해 보기|의문문으로 물어보기|because 붙여서 길게|부정문으로 말하기/.test(await li.getByTestId('note-flip-mission-label').innerText()), k1);
+  const combo = async () => ({ pattern: await mission.getAttribute('data-pattern'), link: await mission.getAttribute('data-link'), form: await mission.getAttribute('data-form'), tense: await mission.getAttribute('data-tense') });
+  const m1 = await combo();
+  const PATTERNS = ['want to', 'like to', 'need to', 'have to', 'used to', 'try to', 'be going to', 'be able to', 'be ~ing', 'be supposed to', 'be used to'];
+  check(
+    '정답을 보면 3단 미션 배지 (시제·형태 / 필수 패턴 / 연결고리·문장 조합)',
+    PATTERNS.includes(m1.pattern) && ['if', 'when', 'before / after', 'although, even though', 'because'].includes(m1.link) && ['현재', '과거', '미래', '조동사'].includes(m1.tense) && ['평서문', '부정문', '의문문', '육하원칙 의문문'].includes(m1.form) && /평서문 \+ (평서문|부정문)|의문문 \+ 평서문/.test(await li.getByTestId('note-flip-mission-link').innerText()),
+    JSON.stringify(m1),
+  );
+  check('몰입 안내 + 🎭 상황극 태그', /오늘의 일기처럼, 실제로 나에게 있었던 일로 한 문장만 말해 보세요/.test(await li.innerText()) && /🎭 .+듯이/.test(await li.getByTestId('note-flip-situation').innerText()));
   check('가린 카드에는 미션 없음', (await page.getByTestId('note-flip-mission').count()) === 1);
   await li.getByTestId('note-flip-mission-next').tap();
-  const k2 = await mission.getAttribute('data-kind');
-  check('↻ 누르면 다른 미션', kinds.includes(k2) && k2 !== k1, `${k1} → ${k2}`);
-  check('예문은 눌러야 보임', (await li.getByTestId('note-flip-example').count()) === 0);
+  const m2 = await combo();
+  check('↻ 다른 조합 → 필수 패턴이 다른 새 조합', PATTERNS.includes(m2.pattern) && m2.pattern !== m1.pattern, `${m1.pattern} → ${m2.pattern}`);
+  check('힌트 예문은 눌러야 보임', (await li.getByTestId('note-flip-example').count()) === 0);
   await li.getByTestId('note-flip-example-toggle').tap();
-  const pats = await li.getByTestId('note-flip-example-pattern').allInnerTexts();
-  const want = { past: /Yesterday, I drift off|I drift off last night/, question: /Do you ever drift off\?|Did you drift off\?/, because: /I drift off because I was really tired\./, negative: /I couldn't drift off\.|I didn't drift off\./ }[k2];
-  check('예문 보기: 표현을 끼운 패턴 예시 + (패턴 예시) 안내', pats.length >= 1 && pats.every((t) => want.test(t)) && /패턴 예시/.test(await li.getByTestId('note-flip-example').innerText()), pats.join(' / '));
+  const fixedParts = await li.getByTestId('note-flip-example-fixed').allInnerTexts();
+  const slots = await li.getByTestId('note-flip-example-slot').allInnerTexts();
+  const fixedStyle = await li.getByTestId('note-flip-example-fixed').first().evaluate((el) => ({ w: getComputedStyle(el).fontWeight, c: getComputedStyle(el).color }));
+  const slotStyle = await li.getByTestId('note-flip-example-slot').first().evaluate((el) => getComputedStyle(el).fontWeight);
+  check('힌트 예문: 완성형 문장 + 한국어 · 연결고리가 뼈대에 들어 있음', fixedParts.length >= 2 && slots.length >= 1 && (await li.getByTestId('note-flip-example-ko').innerText()).length > 3 && fixedParts.some((f) => m2.link.split(/\s*[/,]\s*/).includes(f.toLowerCase())), `${fixedParts.join('|')} / ${slots.join('|')}`);
+  check('뼈대는 굵은 빨간 글씨, 바꿔 끼울 부분은 [ ] 기본 글씨', Number(fixedStyle.w) >= 700 && /rgb\(217, 45, 32\)/.test(fixedStyle.c) && Number(slotStyle) < 600 && slots.every((t) => /^\[.+\]$/.test(t)), `${JSON.stringify(fixedStyle)} / ${slotStyle}`);
+  check('안내: 강조된 틀은 그대로, [ ] 부분을 바꿔 말하기', /강조된 틀은 그대로 두고, \[ \] 부분을/.test(await li.getByTestId('note-flip-example').innerText()));
   const src = li.getByTestId('note-flip-example-source');
   check('내 청크: 그 표현으로 만든 대화문 속 줄을 원문 예문으로', (await src.count()) === 1 && /drift off/i.test(await src.innerText()), (await src.count()) ? await src.innerText() : '없음');
   await page.screenshot({ path: `${SHOTS}/notebook-03-flip.png` });

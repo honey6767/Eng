@@ -1,6 +1,6 @@
 import { normKey } from '@/repositories/mistakeStore';
 import type { PracticeQuestion } from '@/services/mistakes/practice';
-import { MISSIONS, missionExamples, type MissionKind } from '@/services/notebook/notebook';
+import { randomMission, type Mission } from '@/services/mission/mission';
 import type { Dialogue } from '@/types/models';
 
 /**
@@ -23,8 +23,19 @@ export const SPEAK_INTERVALS = [1, 3, 7, 14, 30] as const;
 export const SPEAK_RECALL_MAX = 6;
 export const SPEAK_TWIST_MAX = 3;
 export const SPEAK_MINE_MAX = 2;
-/** 순발력 라운드 생각 시간 (초) */
-export const SPEAK_SECONDS = 6;
+/** 순발력 라운드: 목표 시간 (초) — 이 안에 말해 보기 */
+export const SPEAK_GOAL_SECONDS = 5;
+/** 순발력 라운드: 정답 자동 공개 (초) */
+export const SPEAK_REVEAL_SECONDS = 10;
+
+/** 생각하는 동안 시간을 버는 쿠션어 */
+export const CUSHIONS: { en: string; ko: string }[] = [
+  { en: 'Hmm, let me think...', ko: '음, 잠깐만...' },
+  { en: 'How do I say this...', ko: '이걸 어떻게 말하지...' },
+  { en: 'Well, you know...', ko: '음, 있잖아...' },
+  { en: 'Wait, give me a second.', ko: '잠깐만, 1초만.' },
+  { en: 'Actually, I was thinking...', ko: '사실 내 생각엔...' },
+];
 
 export interface SpeakStat {
   /** 표현 비교 키 (normKey) */
@@ -226,15 +237,16 @@ export function buildSpeakCards(fresh: SpeakCard[], stats: Record<string, SpeakS
   return out;
 }
 
-/** ② 바꿔 말하기 — 순발력에서 덜 막힌 표현부터, 표현마다 다른 미션 */
-export function buildTwists(cards: SpeakCard[], grades: Record<string, SpeakGrade>, seed = Math.random()): { card: SpeakCard; mission: MissionKind }[] {
+/** ② 바꿔 말하기 — 순발력에서 덜 막힌 표현부터, 표현마다 필수 패턴이 다른 3단 미션 */
+export function buildTwists(cards: SpeakCard[], grades: Record<string, SpeakGrade>, rand: () => number = Math.random): { card: SpeakCard; mission: Mission }[] {
   const rank = (c: SpeakCard) => ({ fast: 0, slow: 1, fail: 2 })[grades[c.key] ?? 'slow'];
   const sorted = cards.filter((c) => !c.whole).sort((a, b) => rank(a) - rank(b));
-  const start = Math.floor(seed * MISSIONS.length);
-  return sorted.slice(0, SPEAK_TWIST_MAX).map((card, i) => ({
-    card,
-    mission: MISSIONS[(start + i) % MISSIONS.length].kind,
-  }));
+  const used: string[] = [];
+  return sorted.slice(0, SPEAK_TWIST_MAX).map((card) => {
+    const mission = randomMission(rand, { patterns: used });
+    used.push(mission.example.pattern);
+    return { card, mission };
+  });
 }
 
 /** ③ 내 얘기로 대답 — 질문마다 오늘 표현 2개 */
@@ -253,8 +265,6 @@ export function buildMine(all: SpeakCard[], seed = Math.random()): { question: S
   }
   return out;
 }
-
-export { missionExamples };
 
 /** 표현 속 '바뀌는 자리' (~, +, sb, sth …) — 말한 내용에서 찾지 않는다 */
 const PLACEHOLDER = /^(~\S*|\+|sb|sth|someone|something|somebody|one's|a|an|the|be|to|n|v|adj)$/i;

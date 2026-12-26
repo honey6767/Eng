@@ -61,9 +61,9 @@ describe('buildSpeakCards — 오늘 말할 카드', () => {
 describe('바꿔 말하기 · 내 얘기로 대답', () => {
   it('바꿔 말하기는 덜 막힌 표현부터 최대 3개, 문장 통째 카드는 빼고, 미션은 서로 다름', () => {
     const cards = [card('a'), card('b'), card('c'), card('d'), card('w', { whole: true })];
-    const t = buildTwists(cards, { a: 'fail', b: 'fast', c: 'slow', w: 'fast' }, 0);
+    const t = buildTwists(cards, { a: 'fail', b: 'fast', c: 'slow', w: 'fast' }, () => 0);
     expect(t.map((x) => x.card.key)).toEqual(['b', 'c', 'd']);
-    expect(new Set(t.map((x) => x.mission)).size).toBe(3);
+    expect(new Set(t.map((x) => x.mission.example.pattern)).size).toBe(3);
   });
   it('내 얘기로 대답은 질문 2개 · 질문마다 표현 2개 · 표현이 없으면 빈 목록', () => {
     const m = buildMine([card('a'), card('b'), card('c')], 0);

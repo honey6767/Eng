@@ -2,6 +2,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import { Toki } from '@/components/brand/Toki';
+import { QuickAddButton } from '@/components/layout/QuickAdd';
 import { MOBILE_TABS, MORE_PATHS, NAV_ITEMS, REVIEW_PATHS, SECONDARY_NAV } from './navItems';
 import { Link } from 'react-router-dom';
 import { startAutoSync } from '@/services/sync';
@@ -59,7 +60,10 @@ export function AppShell() {
     <div className="min-h-dvh lg:flex">
       {/* 넓은 화면(iPad 가로·PC) 사이드바 */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-4 py-6 lg:flex">
-        <Logo />
+        <div className="flex items-center justify-between gap-2">
+          <Logo />
+          <QuickAddButton testId="quick-add-side" />
+        </div>
         <nav className="mt-7 flex flex-col gap-4" aria-label="주 메뉴">
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
@@ -86,8 +90,9 @@ export function AppShell() {
 
       <div className="min-w-0 flex-1">
         {/* 좁은 화면 상단 바 */}
-        <header className="sticky top-0 z-30 flex h-14 items-center border-b border-line bg-canvas/90 px-4 backdrop-blur sm:px-6 lg:hidden">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-line bg-canvas/90 px-4 backdrop-blur sm:px-6 lg:hidden">
           <Logo />
+          <QuickAddButton />
         </header>
 
         <main className="mx-auto w-full max-w-5xl px-4 pt-5 pb-32 sm:px-6 sm:pt-7 lg:px-10 lg:pt-10 lg:pb-16">

@@ -3,7 +3,7 @@ import { StudyDatabase } from '@/db/database';
 import { bookmarkIdOf, createBookmarkStore, type BookmarkInput } from '@/repositories/bookmarkStore';
 import { createPoolStore, myChunkIdOf } from '@/repositories/poolStore';
 import { createCollectedMerge } from '@/repositories/collectedMerge';
-import { buildFlipCards, chunkSaveText, collectedKeys, lineWith, MISSIONS, missionExamples, missionPhrase, similarMap } from './notebook';
+import { buildFlipCards, chunkSaveText, collectedKeys, lineWith, similarMap } from './notebook';
 
 let n = 0;
 const dbs: StudyDatabase[] = [];
@@ -153,22 +153,7 @@ describe('북마크 고치기', () => {
   });
 });
 
-describe('🃏 변형 미션 (패턴 예시)', () => {
-  it('미션 4가지', () => {
-    expect(MISSIONS.map((m) => m.label)).toEqual(['과거형으로 말해 보기', '의문문으로 물어보기', 'because 붙여서 길게', '부정문으로 말하기']);
-  });
-  it('틀에 끼울 때 앞 주어·끝 문장부호를 떼고 첫 글자는 소문자 (I는 그대로)', () => {
-    expect(missionPhrase('I drift off.')).toBe('drift off');
-    expect(missionPhrase('Call it a day!')).toBe('call it a day');
-    expect(missionPhrase('stay up late + ~ing')).toBe('stay up late + ~ing');
-    expect(missionPhrase('I')).toBe('I');
-  });
-  it('미션별 패턴 예시', () => {
-    expect(missionExamples('past', 'drift off')).toEqual(['Yesterday, I drift off ...', 'I drift off last night.']);
-    expect(missionExamples('question', 'I drift off')).toEqual(['Do you ever drift off?', 'Did you drift off?']);
-    expect(missionExamples('because', 'grab a bite')).toEqual(['I grab a bite because I was really tired.']);
-    expect(missionExamples('negative', 'call it a day.')).toEqual(["I couldn't call it a day.", "I didn't call it a day."]);
-  });
+describe('🃏 원문 예문', () => {
   it('원문 예문: 북마크는 저장한 줄, 내 청크는 대화문 속 줄에서 찾기', () => {
     const { cards } = buildFlipCards({ mine: [], bookmarks: [{ id: 'b', text: 'drift off', contextEn: 'I drift off fast.', contextKo: '금방 잠들어.', meaningKo: '잠들다', removedAt: null }], favorites: [] });
     expect(cards[0].example).toEqual({ en: 'I drift off fast.', ko: '금방 잠들어.' });
