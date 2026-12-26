@@ -87,10 +87,10 @@ try {
   page.on('request', (r) => r.url().includes('/api/ai/') && r.method() === 'POST' && aiCalls.push(r.url()));
 
   // ── 1. 홈 ──
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/?step=review`);
   await page.getByTestId('today-review').waitFor();
   const review = page.getByTestId('today-review');
-  check('홈 › 오늘의 복습 맨 위에 🃏 1분 한→영 뒤집어 보기 (큰 버튼)', (await review.getByTestId('home-flip').count()) === 1 && (await review.getByTestId('home-flip').boundingBox()).height >= 56);
+  check('홈 › 오늘의 코스 ① 1분 뒤집기 단계 칩 · 복습 카드 안에는 뒤집기 버튼 없음 (한 단계씩)', (await page.getByTestId('course-step-flip').count()) === 1 && (await review.getByTestId('home-flip').count()) === 0);
   check('밀린 날짜(N일 지남) 표시 없음', !/일 지남/.test(await review.innerText()));
   const rows = review.locator('[data-testid="review-due"], [data-testid="review-next-date"]');
   check('복습 항목은 눌러서 그 복습으로 가는 링크', (await rows.count()) === 0 || (await rows.first().evaluate((el) => el.tagName === 'A' && /\/dialogues\/.+\/memorize/.test(el.getAttribute('href')))), `${await rows.count()}개`);
@@ -258,10 +258,23 @@ try {
 
   // ── 6. 홈 🃏 → 표현 노트 뒤집기 바로 열림 ──
   await page.goto(`${BASE}/`);
+  await page.getByTestId('home-flip').waitFor();
+  check('홈 오늘의 코스: 표현이 모이면 첫 코스 = 🃏 1분 뒤집기 (큰 시작 버튼)', (await page.getByTestId('course-open').getAttribute('data-step')) === 'flip' && (await page.getByTestId('home-flip').boundingBox()).height >= 44);
   await page.getByTestId('home-flip').tap();
   await page.waitForURL(/\/expressions\?flip=1/);
   await page.getByTestId('note-flip').waitFor();
   check('홈 🃏 → 표현 노트 뒤집기 카드가 바로 열림', (await page.getByTestId('note-flip-card').count()) >= 1 && (await page.getByTestId('note-flip-toggle').getAttribute('aria-pressed')) === 'true');
+  check('아직 다 안 뒤집으면 완료 표시 없음', (await page.getByTestId('note-flip-done').count()) === 0);
+  const flipCount = await page.getByTestId('note-flip-card').count();
+  for (let i = 0; i < flipCount; i++) {
+    const c = page.getByTestId('note-flip-card').nth(i);
+    if ((await c.getAttribute('data-open')) !== '1') await c.tap();
+  }
+  await page.getByTestId('note-flip-done').waitFor();
+  check('카드를 모두 한 번씩 뒤집으면 ‘✓ 다 봤어요’ · 오늘의 코스 1분 뒤집기 완료', (await page.getByTestId('note-flip-complete').count()) === 1 && /1분 뒤집기.*완료/.test(await page.getByTestId('note-flip-done').innerText()));
+  await page.getByTestId('note-flip-next').tap();
+  await page.getByTestId('course').waitFor();
+  check('홈으로 돌아가면 1분 뒤집기 ✓ · 다음 코스가 열림', await waitFor(async () => (await page.getByTestId('course-step-flip').getAttribute('data-status')) === 'done' && (await page.getByTestId('course-open').getAttribute('data-step')) !== 'flip'));
   check('AI 요청 0회 (테스트 준비용 대화문 만들기 1회 뒤로)', aiCalls.length === aiBase, aiCalls.slice(aiBase).join(', '));
   await ctx.close();
 } catch (e) {

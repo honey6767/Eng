@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { bookmarkStore, collectedMerge, poolStore, repos } from '@/repositories';
+import { bookmarkStore, collectedMerge, poolStore, repos, speakStore } from '@/repositories';
+import { toDateKey } from '@/utils/date';
+import { LinkButton } from '@/components/ui/Button';
 import { normKey } from '@/repositories/mistakeStore';
 import { buildFlipCards, FLIP_SOURCE_LABEL, lineWith } from '@/services/notebook/notebook';
 import { FlipDeck } from '@/components/flip/FlipDeck';
@@ -28,6 +30,7 @@ export function ExpressionsPage() {
   const [filter, setFilter] = useState<Filter>(params.get('tab') === 'mine' ? 'mine' : 'all');
   const [query, setQuery] = useState('');
   const flip = params.get('flip') === '1';
+  const [flipDone, setFlipDone] = useState(false);
   const flipRef = useRef<HTMLDivElement>(null);
   const loaded = useLiveData(async () => {
     const [expressions, states, mine, bookmarks] = await Promise.all([repos.expressions.list(), repos.reviewStates.list('expression'), poolStore.listChunks(), bookmarkStore.list()]);
@@ -103,7 +106,19 @@ export function ExpressionsPage() {
               cards={loaded.flip.cards.map((c) => ({ id: c.id, en: c.en, ko: c.ko, koIsLine: c.koIsLine, tag: FLIP_SOURCE_LABEL[c.source], example: c.example }))}
               skipped={loaded.flip.skipped}
               skippedLabel="뜻이 없는 표현"
+              onComplete={() => {
+                setFlipDone(true);
+                void speakStore.mark(toDateKey(new Date()), 'flip', 'done');
+              }}
             />
+          )}
+          {flip && flipDone && (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-ok-soft px-4 py-3" data-testid="note-flip-done">
+              <p className="mr-auto text-sm font-semibold text-ok">✓ 오늘의 코스 ‘1분 뒤집기’ 완료!</p>
+              <LinkButton to="/" size="sm" data-testid="note-flip-next">
+                홈에서 다음 코스 ›
+              </LinkButton>
+            </div>
           )}
         </Card>
       </div>

@@ -107,7 +107,7 @@ try {
     if (r.url().includes('/api/ai/extract') && r.method() === 'POST') aiTasks.push(JSON.parse(r.postData() || '{}').task);
   });
 
-  await page.goto(`${BASE}/`);
+  await page.goto(`${BASE}/?step=chat`);
   await page.getByTestId('home-chat').waitFor();
   await seed(page);
   await page.getByTestId('home-pool-open').tap();

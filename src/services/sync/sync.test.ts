@@ -182,6 +182,24 @@ describe('기기 간 동기화', () => {
     expect(await B.db.extractionJobs.count()).toBe(0);
   });
 
+  it('바로 말하기 기록(speakStats)은 기기 사이에 항목별로 합치고, 오늘의 코스 표시(courseDay)는 이 기기에만', async () => {
+    const store = memorySyncStore();
+    const A = await device(store);
+    const B = await device(store);
+    const stat = (n: number, at: string) => ({ id: 'drift off', text: 'drift off', level: n, updatedAt: at });
+    await A.db.appMeta.bulkPut([
+      { key: 'speakStats', value: { version: 1, items: { 'drift off': stat(2, '2026-12-01T00:00:00.000Z') } } },
+      { key: 'courseDay', value: { date: '2026-12-26', marks: { flip: 'done' } } },
+    ]);
+    await A.engine.join('upload');
+    await B.engine.join('download');
+    expect(await B.db.appMeta.get('courseDay')).toBeUndefined();
+    expect(((await B.db.appMeta.get('speakStats'))?.value as { items: Record<string, { level: number }> }).items['drift off'].level).toBe(2);
+    expect(mergeRecords('appMeta', { key: 'speakStats', value: { version: 1, items: { a: stat(1, '2026-12-02T00:00:00.000Z') } } }, { key: 'speakStats', value: { version: 1, items: { a: stat(3, '2026-12-03T00:00:00.000Z'), b: stat(0, '2026-12-01T00:00:00.000Z') } } })).toMatchObject({
+      value: { items: { a: { level: 3 }, b: { level: 0 } } },
+    });
+  });
+
   it('잠금: 연결된 두 기기 중 하나만 같은 영상 작업을 잡는다', async () => {
     const store = memorySyncStore();
     const A = await device(store);

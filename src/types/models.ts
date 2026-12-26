@@ -485,7 +485,9 @@ export type StudyActivity =
   | 'random_test'
   | 'preview'
   /** 실전 영작 (대화문 마무리·보관함 복습) */
-  | 'composition';
+  | 'composition'
+  /** 🎤 바로 말하기 */
+  | 'speaking';
 
 export interface StudyLog {
   id: string;

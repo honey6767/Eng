@@ -105,7 +105,7 @@ async function main() {
     check('Permissions-Policy (카메라·마이크·위치·결제·USB 차단)', /camera=\(\)/.test(h['permissions-policy'] ?? '') && /microphone=\(\)/.test(h['permissions-policy'] ?? ''));
 
     // ── 주요 화면 둘러보기 (CSP 위반 확인) ──
-    await page.getByTestId('today-dialogue').waitFor({ timeout: 10000 });
+    await page.getByTestId('course').waitFor({ timeout: 10000 });
     for (const path of ['/dialogues', '/review', '/collection', '/expressions', '/favorites', '/videos', '/settings', '/more']) {
       await page.goto(BASE + path);
       await page.waitForLoadState('networkidle');

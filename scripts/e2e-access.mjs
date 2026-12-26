@@ -83,7 +83,7 @@ async function main() {
     const { context: ctxA, page: a } = await newPage(browser, devices['iPad (gen 7)'], errors);
     await a.goto(BASE);
     check('처음 열면 접근 코드 입력 화면', await visible(a.getByTestId('access-gate')));
-    check('입력 화면에서는 학습 화면이 보이지 않음', !(await a.getByTestId('today-dialogue').isVisible().catch(() => false)));
+    check('입력 화면에서는 학습 화면이 보이지 않음', !(await a.getByTestId('course').isVisible().catch(() => false)));
     check('입력칸은 기본으로 가려짐(password)', (await a.getByTestId('access-input').getAttribute('type')) === 'password');
     check('빈 값이면 확인 버튼 비활성', await a.getByTestId('access-submit').isDisabled());
     await a.screenshot({ path: `${SHOTS}/sAccess-01-gate-ipad.png` });
@@ -97,7 +97,7 @@ async function main() {
 
     await a.getByTestId('access-input').fill(CODE);
     await a.getByTestId('access-submit').click();
-    check('정상 코드: 허용 → 학습 화면', await visible(a.getByTestId('today-dialogue'), 8000));
+    check('정상 코드: 허용 → 학습 화면', await visible(a.getByTestId('course'), 8000));
     check('정상 코드: 이 브라우저 localStorage에만 저장', (await a.evaluate(() => localStorage.getItem('mes:accessCode'))) === CODE);
     check('학습 화면 글자에 코드 노출 없음', !(await a.locator('body').innerText()).includes(CODE));
     const idbHasCode = await a.evaluate(
@@ -126,7 +126,7 @@ async function main() {
     check('IndexedDB 학습 데이터에 코드 없음', idbHasCode === false);
 
     await a.reload();
-    check('새로고침 후 같은 브라우저: 인증 유지 (입력 화면 없음)', (await visible(a.getByTestId('today-dialogue'), 8000)) && !(await a.getByTestId('access-gate').isVisible().catch(() => false)));
+    check('새로고침 후 같은 브라우저: 인증 유지 (입력 화면 없음)', (await visible(a.getByTestId('course'), 8000)) && !(await a.getByTestId('access-gate').isVisible().catch(() => false)));
 
     await a.goto(`${BASE}/settings#access`);
     await a.getByTestId('access-panel').waitFor();
@@ -171,7 +171,7 @@ async function main() {
     await b.screenshot({ path: `${SHOTS}/sAccess-04-gate-phone.png` });
     await b.getByTestId('access-input').fill(CODE);
     await b.getByTestId('access-submit').click();
-    await b.getByTestId('today-dialogue').waitFor({ timeout: 8000 });
+    await b.getByTestId('course').waitFor({ timeout: 8000 });
     await b.goto(`${BASE}/settings#backup`);
     await b.getByTestId('backup-panel').waitFor();
     await b.getByRole('button', { name: '샘플 데이터 삭제' }).click();
@@ -202,7 +202,7 @@ async function main() {
     await a.getByTestId('access-skip').click();
     check('건너뛰기: 입력 화면 닫히고 앱 사용 가능 (지금 화면 = 설정)', (await visible(a.getByTestId('access-panel'), 8000)) && !(await a.getByTestId('access-gate').isVisible().catch(() => false)));
     await a.goto(BASE);
-    check('건너뛰기: 학습 화면 사용 가능', await visible(a.getByTestId('today-dialogue'), 8000));
+    check('건너뛰기: 학습 화면 사용 가능', await visible(a.getByTestId('course'), 8000));
     await a.goto(`${BASE}/settings#access`);
     await a.getByTestId('access-panel').waitFor();
     await a.waitForTimeout(500);

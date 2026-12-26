@@ -12,6 +12,7 @@ import { createSituStore } from './situStore';
 import { createDrillStore } from './drillStore';
 import { createPoolStore } from './poolStore';
 import { createCollectedMerge } from './collectedMerge';
+import { createSpeakStore } from './speakStore';
 import type { Repositories } from './types';
 
 /**
@@ -52,4 +53,6 @@ export const drillStore = createDrillStore(db);
 export const poolStore = createPoolStore(db);
 /** 내 청크 ↔ 북마크 같은 표현 합치기 */
 export const collectedMerge = createCollectedMerge(db);
+/** 🎤 바로 말하기 기록 · 오늘의 코스 */
+export const speakStore = createSpeakStore(db);
 export const practiceSources = (dialogueIds: string[]) => readPracticeSources(db, dialogueIds);

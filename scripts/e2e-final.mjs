@@ -200,14 +200,18 @@ async function main() {
     const before = await dumpDb(page);
 
     // ── 1. 누적 복습 ──
-    await page.goto(`${BASE}/`);
+    await page.goto(`${BASE}/?step=review`);
     await page.getByTestId('today-review').waitFor();
     await waitFor(async () => (await page.getByTestId('review-sentence').count()) > 0, 20, 250);
     check('홈: "오늘은 Day 3, Day 7를 복습할 차례입니다."', (await page.getByTestId('review-sentence').innerText()) === '오늘은 Day 3, Day 7를 복습할 차례입니다.', await page.getByTestId('review-sentence').innerText());
     const dueTexts = await page.getByTestId('review-due').allInnerTexts();
     check('홈: 복습할 Day와 대화문·몇 번째 복습 (밀린 날짜 대신 복습하기)', dueTexts.length === 2 && /Day 3/.test(dueTexts[0]) && /복습하기/.test(dueTexts[0]) && !/일 지남/.test(dueTexts.join(' ')) && /Day 7/.test(dueTexts[1]) && /2번째 복습/.test(dueTexts[1]), dueTexts.map((t) => t.replace(/\n/g, ' ')).join(' | '));
-    check('홈: 아직 외우지 않은 대화문(Day 20)은 복습 대상 아님 · 오늘의 대화문으로', !(dueTexts.join(' ').includes('Day 20')) && /Day 20/.test(await page.getByTestId('today-dialogue').innerText()));
     await page.screenshot({ path: `${SHOTS}/final-01-home.png`, fullPage: true });
+    await page.getByTestId('course-step-dialogue').tap();
+    await page.getByTestId('today-dialogue').waitFor();
+    check('홈: 아직 외우지 않은 대화문(Day 20)은 복습 대상 아님 · 오늘의 대화문으로', !(dueTexts.join(' ').includes('Day 20')) && /Day 20/.test(await page.getByTestId('today-dialogue').innerText()));
+    await page.getByTestId('course-step-review').tap();
+    await page.getByTestId('today-review').waitFor();
     await page.getByTestId('review-due').nth(1).click();
     await page.waitForURL(/\/dialogues\/d7\/memorize$/);
     await page.getByTestId('review-card').waitFor();
@@ -219,7 +223,7 @@ async function main() {
     const gap7 = Math.round((Date.parse(s7.nextReviewAt) - Date.now()) / DAY);
     check('복습 완료 기록 → 다음 복습 7일 뒤 (1→3→7 단계)', gap7 === 7 && s7.reviewCount === 3, `${gap7}일`);
     check('학습 기록 남김 (홈의 오늘 학습)', db.tables.studyLogs.some((l) => l.itemId === 'd7' && l.isReview));
-    await page.goto(`${BASE}/`);
+    await page.goto(`${BASE}/?step=review`);
     await waitFor(async () => (await page.getByTestId('review-due').count()) === 1, 20, 250);
     check('홈: 복습한 Day 7은 빠지고 Day 3만', (await page.getByTestId('review-due').count()) === 1 && /Day 3/.test(await page.getByTestId('review-due').innerText()));
     check('홈: 오늘 학습 횟수 반영', /오늘 1번 학습/.test(await page.getByTestId('small-goal').innerText()));
@@ -231,7 +235,7 @@ async function main() {
     const s3 = db.tables.reviewStates.find((s) => s.id === 'dialogue:d3');
     check('예전에 외운 대화문: 처음 평가할 때 복습 상태가 처음 저장 · 헷갈림은 간격 단축', !!s3 && Date.parse(s3.nextReviewAt) > Date.now() && Math.round((Date.parse(s3.nextReviewAt) - Date.now()) / DAY) < 3);
     check('암기 진도는 그대로 (복습은 진도를 바꾸지 않음)', same(before.tables.dialogueProgress.find((p) => p.id === 'd3'), db.tables.dialogueProgress.find((p) => p.id === 'd3')));
-    await page.goto(`${BASE}/`);
+    await page.goto(`${BASE}/?step=review`);
     await page.getByTestId('review-next-date').waitFor();
     check('홈: 오늘 복습이 없으면 다음 복습 예정일', /다음 복습/.test(await page.getByTestId('review-next-date').innerText()), await page.getByTestId('review-next-date').innerText());
     await page.goto(`${BASE}/review`);
@@ -239,7 +243,7 @@ async function main() {
     const up = await page.getByTestId('review-upcoming-row').allInnerTexts();
     check('복습 화면: 다가오는 일정 (Day 3·7·12)', up.length === 3 && ['Day 3', 'Day 7', 'Day 12'].every((x) => up.some((u) => u.includes(x))));
     // 새 대화문 외우기 → 1일 뒤 첫 복습
-    await page.goto(`${BASE}/`);
+    await page.goto(`${BASE}/?step=dialogue`);
     await page.getByTestId('today-dialogue').waitFor();
     await page.getByTestId('today-memorize').click();
     await page.waitForURL(/\/dialogues\/d20\/memorize$/);
@@ -350,7 +354,7 @@ async function main() {
     await phone.page.locator('main').first().waitFor();
     await removeSamples(phone.page);
     await seed(phone.page);
-    await phone.page.goto(`${BASE}/`);
+    await phone.page.goto(`${BASE}/?step=review`);
     await phone.page.getByTestId('today-review').waitFor();
     check('휴대폰: 홈 가로 넘침 없음', await phone.page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     await phone.page.screenshot({ path: `${SHOTS}/final-02-phone-home.png`, fullPage: true });

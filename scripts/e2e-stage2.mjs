@@ -207,7 +207,7 @@ async function mockSuite(base) {
 
   // 오늘의 신규 영상(무작위 순서)은 A단계부터 '콘텐츠 준비 > 영상' 화면에 있다. 홈은 오늘의 대화문을 보여 준다.
   check('영상 화면: 오늘의 신규 영상 카드', await visible(page.getByTestId('study-queue').getByRole('button', { name: '이 영상 학습 시작' })));
-  await page.goto(base);
+  await page.goto(`${base}/?step=dialogue`);
   check('홈: 오늘의 대화문 표시', await visible(page.getByTestId('today-dialogue')));
   // 12. 기존(샘플) 데이터 보존
   await page.goto(`${base}/dialogues`);

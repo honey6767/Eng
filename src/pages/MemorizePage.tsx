@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { contentStore, mistakeStore, repos } from '@/repositories';
 import { finishedToday } from '@/services/drill';
 import { syncMistakeLines } from '@/services/bookmarks';
@@ -374,6 +374,25 @@ export function MemorizePage() {
           </Button>
         </div>
       </Card>
+
+      {(progress?.highestCompletedStep ?? 0) >= 1 && (
+        <Link
+          to={`/speak?dialogue=${encodeURIComponent(dialogue.id)}`}
+          className="flex items-center gap-3 rounded-2xl border border-brand/40 bg-brand-soft/50 px-4 py-3.5 hover:bg-brand-soft"
+          data-testid="speak-open"
+        >
+          <span className="text-2xl" aria-hidden>
+            🎤
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-extrabold">이 대화문 표현으로 바로 말하기</span>
+            <span className="block text-xs text-muted">외운 표현을 입 밖으로 — 순발력 → 바꿔 말하기 → 내 얘기로 대답 (약 5분 · AI 없음)</span>
+          </span>
+          <span className="text-brand" aria-hidden>
+            ›
+          </span>
+        </Link>
+      )}
 
       {(progress?.highestCompletedStep ?? 0) >= 5 && (
         <p className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 text-center text-sm text-muted" data-testid="finish-practice">

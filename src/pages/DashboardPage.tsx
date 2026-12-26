@@ -1,6 +1,9 @@
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useMemo, useState } from 'react';
-import { bookmarkStore, chatStore, contentStore, poolStore, repos } from '@/repositories';
+import { bookmarkStore, chatStore, contentStore, poolStore, repos, speakStore } from '@/repositories';
+import type { CourseStepId } from '@/repositories/speakStore';
+import { buildFlipCards } from '@/services/notebook/notebook';
+import { isSpeakDue } from '@/services/speak/speak';
 import { normKey } from '@/repositories/mistakeStore';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence } from '@/services/dialogueReview';
 import { useLiveData } from '@/hooks/useLiveData';
@@ -90,15 +93,7 @@ export function DashboardPage() {
         </p>
       )}
 
-      <TodayChatCard />
-
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-        <TodayDialogueCard stats={stats} />
-        <div className="flex flex-col gap-5">
-          <TodayReviewCard />
-          <SmallGoalCard todayCount={stats.todayCount} />
-        </div>
-      </div>
+      <Course stats={stats} />
 
       <GrowthLine stats={stats} />
     </div>
@@ -230,28 +225,215 @@ function TodayDialogueCard({ stats }: { stats: DashboardStats }) {
   );
 }
 
-function SmallGoalCard({ todayCount }: { todayCount: number }) {
-  const done = todayCount > 0;
+// ─────────────────────────────────────────────
+// 오늘의 코스 — 코스 요리처럼 한 번에 한 단계만 크게
+// ─────────────────────────────────────────────
+
+const COURSE: { id: CourseStepId; icon: string; label: string; why: string }[] = [
+  { id: 'flip', icon: '🃏', label: '1분 뒤집기', why: '어제까지 모은 표현을 한국어만 보고 영어로 떠올려 몸을 풀어요.' },
+  { id: 'review', icon: '🔁', label: '오늘의 복습', why: '잊을 때쯤(1·3·7·14·30일) 돌아온 대화문을 다시 꺼내요. 쌓일수록 오래 남아요.' },
+  { id: 'dialogue', icon: '📖', label: '오늘의 대화문', why: '새 대화문을 5단계로 머리에 넣어요.' },
+  { id: 'speak', icon: '🎤', label: '바로 말하기', why: '넣은 표현을 입 밖으로 — 순발력 → 바꿔 말하기 → 내 얘기로 대답.' },
+  { id: 'chat', icon: '💬', label: '오늘의 수다', why: '오늘 표현을 써서 AI 친구와 실제로 주고받아요.' },
+];
+
+/** done: 끝냄 · skip: 건너뜀 · none: 오늘 할 것이 없음 · todo: 아직 */
+type StepStatus = 'done' | 'skip' | 'none' | 'todo';
+
+function useCourseStatus(stats: DashboardStats) {
+  const today = toDateKey(new Date());
+  return useLiveData(async () => {
+    const [course, review, logs, chats, mine, bookmarks, expressions, speak, progress] = await Promise.all([
+      speakStore.course(today),
+      contentStore.readReviewInput().then((i) => dialogueReviewSchedule(i)),
+      repos.studyLogs.listSince(today),
+      chatStore.list(),
+      poolStore.listChunks(),
+      bookmarkStore.list(),
+      repos.expressions.list(),
+      speakStore.stats(),
+      repos.dialogueProgress.list(),
+    ]);
+    const flipCards = buildFlipCards({ mine, bookmarks, favorites: expressions }).cards.length;
+    const auto: Record<CourseStepId, StepStatus> = {
+      flip: flipCards ? 'todo' : 'none',
+      review: review.due.length ? 'todo' : logs.some((l) => l.date === today && l.isReview && l.activity === 'dialogue_step') ? 'done' : 'none',
+      dialogue: logs.some((l) => l.date === today && l.activity === 'dialogue_step' && !l.isReview) ? 'done' : stats.continueDialogue ? 'todo' : 'none',
+      speak: progress.some((p) => p.highestCompletedStep >= 1) || logs.some((l) => l.activity === 'dialogue_step') ? 'todo' : 'none',
+      chat: chats.some((c) => c.date === today && c.savedDialogueId) ? 'done' : 'todo',
+    };
+    const status = Object.fromEntries(COURSE.map((c) => [c.id, course.marks[c.id] ?? auto[c.id]])) as Record<CourseStepId, StepStatus>;
+    const speakDue = Object.values(speak).filter((x) => isSpeakDue(x)).length;
+    return { status, flipCards, speakDue, dueReviews: review.due.length };
+  }, [today, stats.continueDialogue?.dialogue.id]);
+}
+
+function Course({ stats }: { stats: DashboardStats }) {
+  const today = toDateKey(new Date());
+  const data = useCourseStatus(stats);
+  const [params, setParams] = useSearchParams();
+  if (!data) return null;
+  const { status } = data;
+  const open = (id: CourseStepId | null) =>
+    setParams(
+      (p) => {
+        const n = new URLSearchParams(p);
+        if (id) n.set('step', id);
+        else n.delete('step');
+        return n;
+      },
+      { replace: true },
+    );
+  const current = COURSE.find((c) => status[c.id] === 'todo')?.id ?? null;
+  const asked = params.get('step') as CourseStepId | null;
+  const shown = asked && COURSE.some((c) => c.id === asked) ? asked : current;
+  const finished = COURSE.filter((c) => status[c.id] !== 'todo').length;
+  const step = COURSE.find((c) => c.id === shown);
+  const idx = step ? COURSE.indexOf(step) : -1;
+  const after = COURSE.slice(idx + 1).filter((c) => status[c.id] === 'todo');
+
   return (
-    <section aria-label="오늘의 작은 목표" className="flex items-center gap-4 rounded-3xl bg-butter-soft p-5" data-testid="small-goal">
-      <svg width="72" height="72" viewBox="0 0 84 84" role="img" aria-label={done ? '오늘 목표 달성' : '오늘 목표: 한 번'}>
-        <circle cx="42" cy="42" r="34" stroke="#f3e2a6" strokeWidth="10" fill="none" />
-        {done && <circle cx="42" cy="42" r="34" stroke="#e0a92a" strokeWidth="10" fill="none" className="tok-pop" />}
-        {done ? (
-          <path d="M29 43l9 9 17-18" stroke="#6e5200" strokeWidth="5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-        ) : (
-          <text x="42" y="49" textAnchor="middle" fontSize="20" fontWeight="800" fill="#6e5200" className="num">
-            1번
-          </text>
-        )}
-      </svg>
-      <div className="min-w-0">
-        <p className="text-lg font-extrabold">{done ? '오늘 목표 달성!' : '오늘은 한 번만 해도 충분해!'}</p>
-        <p className="mt-1 text-sm text-butter-ink">
-          {done ? `오늘 ${todayCount}번 학습했어요. 더 해도, 여기서 쉬어도 좋아요.` : '못 채워도 괜찮아요. 내일 또 하면 되니까.'}
+    <section className="space-y-4" aria-label="오늘의 코스" data-testid="course">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-lg font-extrabold">
+          오늘의 코스 <span className="num text-brand" data-testid="course-progress">{finished}/{COURSE.length}</span>
+        </h2>
+        <p className="text-sm text-muted" data-testid="small-goal">
+          {stats.todayCount > 0 ? `오늘 ${stats.todayCount}번 학습했어요 · 더 해도, 쉬어도 좋아요` : '한 단계만 해도 충분해요'}
         </p>
       </div>
+      <ol className="grid grid-cols-5 gap-1.5" aria-label="코스 단계">
+        {COURSE.map((c, i) => {
+          const st = status[c.id];
+          const on = c.id === shown;
+          return (
+            <li key={c.id}>
+              <button
+                type="button"
+                onClick={() => open(c.id === current && !asked ? null : c.id)}
+                className={`flex h-full w-full flex-col items-center gap-0.5 rounded-2xl border px-1 py-2 text-center transition ${
+                  on ? 'border-brand bg-brand text-white shadow-[0_3px_0_var(--color-brand-strong)]' : st === 'done' ? 'border-ok/30 bg-ok-soft text-ok' : st === 'todo' ? 'border-line bg-surface text-ink' : 'border-line bg-canvas text-subtle'
+                }`}
+                aria-current={on ? 'step' : undefined}
+                data-testid={`course-step-${c.id}`}
+                data-status={st}
+              >
+                <span className="text-lg" aria-hidden>
+                  {st === 'done' && !on ? '✓' : c.icon}
+                </span>
+                <span className="text-[11px] leading-tight font-bold sm:text-xs">
+                  <span className="hidden sm:inline">{i + 1}. </span>
+                  {c.label}
+                </span>
+                {!on && st !== 'todo' && <span className="text-[10px]">{st === 'done' ? '완료' : st === 'skip' ? '건너뜀' : '오늘 없음'}</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+
+      {step ? (
+        <div className="space-y-3" data-testid="course-open" data-step={step.id}>
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="min-w-0 flex-1 text-sm text-muted">
+              <b className="text-ink">
+                {idx + 1}코스 · {step.icon} {step.label}
+              </b>{' '}
+              — {step.why}
+            </p>
+            {status[step.id] === 'done' && <Badge tone="ok">오늘 완료</Badge>}
+            {status[step.id] === 'none' && <Badge>오늘 할 것 없음</Badge>}
+          </div>
+          {step.id === 'flip' && <FlipStep cards={data.flipCards} />}
+          {step.id === 'review' && <TodayReviewCard />}
+          {step.id === 'dialogue' && <TodayDialogueCard stats={stats} />}
+          {step.id === 'speak' && <SpeakStep due={data.speakDue} ready={status.speak !== 'none'} />}
+          {step.id === 'chat' && <TodayChatCard />}
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            {after.length > 0 && (
+              <span className="text-muted" data-testid="course-next-preview">
+                다음: {after.map((c) => `${c.icon} ${c.label}`).join(' → ')}
+              </span>
+            )}
+            {status[step.id] === 'todo' ? (
+              <button type="button" className="ml-auto rounded-full px-3 py-1.5 font-semibold text-subtle hover:bg-canvas hover:text-ink" onClick={() => void speakStore.mark(today, step.id, 'skip').then(() => open(null))} data-testid="course-skip">
+                오늘은 건너뛰기 ›
+              </button>
+            ) : (
+              <span className="ml-auto flex gap-1">
+                {status[step.id] === 'skip' && (
+                  <button type="button" className="rounded-full px-3 py-1.5 font-semibold text-subtle hover:bg-canvas hover:text-ink" onClick={() => void speakStore.mark(today, step.id, null)} data-testid="course-unskip">
+                    건너뛰기 취소
+                  </button>
+                )}
+                {current && current !== step.id && (
+                  <button type="button" className="rounded-full bg-brand-soft px-3 py-1.5 font-bold text-brand" onClick={() => open(null)} data-testid="course-go-current">
+                    지금 할 코스로 ›
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
+        </div>
+      ) : (
+        <Card className="flex flex-col items-center gap-2 p-8 text-center" data-testid="course-complete">
+          <p className="text-4xl" aria-hidden>
+            🎉
+          </p>
+          <p className="text-xl font-extrabold">오늘 코스 완주!</p>
+          <p className="text-sm text-muted">더 하고 싶으면 위 단계를 눌러 다시 열 수 있어요. 내일 또 만나요.</p>
+        </Card>
+      )}
     </section>
+  );
+}
+
+function FlipStep({ cards }: { cards: number }) {
+  return (
+    <Card className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center" data-testid="course-flip">
+      <div className="min-w-0 flex-1">
+        <p className="text-xl font-extrabold">🃏 1분 한→영 뒤집어 보기</p>
+        <p className="mt-1 text-sm text-muted">{cards ? `내 청크 · 북마크 · 즐겨찾기 표현 ${cards}장 중 10장 — 한국어를 보고 영어를 먼저 말한 뒤 탭해요. 10장을 다 뒤집으면 완료.` : '뜻이 있는 표현이 아직 없어요. 대화문 보기의 ‘사용한 Chunk’ ☆로 모으면 카드가 생겨요.'}</p>
+      </div>
+      {cards > 0 && (
+        <LinkButton to="/expressions?flip=1" size="lg" data-testid="home-flip">
+          시작하기 ›
+        </LinkButton>
+      )}
+    </Card>
+  );
+}
+
+function SpeakStep({ due, ready }: { due: number; ready: boolean }) {
+  return (
+    <Card className="flex flex-col gap-4 p-6" data-testid="course-speak">
+      <div>
+        <p className="text-xl font-extrabold">🎤 바로 말하기 (약 5분)</p>
+        <p className="mt-1 text-sm text-muted">외운 표현을 입 밖으로 꺼내는 연습이에요. 꼭 소리 내어 말해요.</p>
+      </div>
+      <ol className="grid gap-2 text-sm sm:grid-cols-3">
+        <li className="rounded-2xl bg-canvas px-3 py-2.5">
+          <b>① 순발력</b>
+          <span className="block text-muted">한국어 → 6초 안에 영어로</span>
+        </li>
+        <li className="rounded-2xl bg-canvas px-3 py-2.5">
+          <b>② 바꿔 말하기</b>
+          <span className="block text-muted">과거형·의문문·because·부정문</span>
+        </li>
+        <li className="rounded-2xl bg-canvas px-3 py-2.5">
+          <b>③ 내 얘기로 대답</b>
+          <span className="block text-muted">영어 질문에 오늘 표현으로</span>
+        </li>
+      </ol>
+      {due > 0 && <p className="text-sm font-semibold text-info">다시 말할 때가 된 표현 {due}개가 먼저 나와요</p>}
+      {ready ? (
+        <LinkButton to="/speak" size="lg" className="w-full" data-testid="course-speak-open">
+          🎤 바로 말하기 시작
+        </LinkButton>
+      ) : (
+        <p className="text-sm text-muted">대화문을 5단계 암기로 한 단계 이상 외우면 열려요.</p>
+      )}
+    </Card>
   );
 }
 
@@ -262,20 +444,6 @@ function TodayReviewCard() {
   const { due, upcoming } = sched;
   return (
     <Card className="flex flex-col gap-3 p-5" data-testid="today-review">
-      <Link
-        to="/expressions?flip=1"
-        className="flex items-center gap-3 rounded-2xl bg-brand px-4 py-4 text-white shadow-[0_4px_0_var(--color-brand-strong)] transition active:translate-y-[2px] active:shadow-[0_2px_0_var(--color-brand-strong)]"
-        data-testid="home-flip"
-      >
-        <span className="text-2xl" aria-hidden>
-          🃏
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-[17px] font-extrabold">1분 한→영 뒤집어 보기</span>
-          <span className="block text-xs text-white/80">내 청크 · 북마크 · 즐겨찾기 표현 10장</span>
-        </span>
-        <Icon name="chevronRight" className="size-5 shrink-0" />
-      </Link>
       <p className="text-lg font-extrabold">오늘의 복습</p>
       {due.length > 0 ? (
         <>

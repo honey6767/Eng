@@ -97,7 +97,7 @@ async function runSuite(label, contextOptions) {
   };
 
   // 1. 대시보드 + 최초 샘플 데이터
-  await page.goto(BASE);
+  await page.goto(`${BASE}/?step=dialogue`);
   await page.getByRole('heading', { name: '오늘의 학습' }).waitFor();
   await page.getByTestId('today-dialogue').waitFor();
   check('홈 로드', true);
@@ -105,8 +105,9 @@ async function runSuite(label, contextOptions) {
   check('오늘의 대화문 = 이어서 학습할 대화문(저녁 메뉴 정하기)', await visible(page.getByTestId('today-dialogue').getByText('저녁 메뉴 정하기')));
   check('모은 핵심 표현 = 10', await textIs(stat(page, '모은 표현'), 10));
   check('외운 대화문 = 1', await textIs(stat(page, '외운 대화문'), 1));
-  check('오늘의 복습: 대화문 단위 안내', await visible(page.getByTestId('today-review').getByText('오늘의 복습')));
   check('오늘의 대화문: 5단계 암기 화면으로 바로 가는 버튼', ((await page.getByTestId('today-memorize').getAttribute('href')) ?? '').endsWith('/memorize'));
+  await page.getByTestId('course-step-review').click();
+  check('오늘의 복습: 대화문 단위 안내', await visible(page.getByTestId('today-review').getByText('오늘의 복습')));
   await checkOverflow('대시보드');
   await page.screenshot({ path: `${SHOTS}/${label}-01-dashboard.png`, fullPage: true });
 
@@ -173,7 +174,7 @@ async function runSuite(label, contextOptions) {
   await reloadedBox.waitFor();
   check('어려움 표시 → 새로고침 후 유지', await reloadedBox.isChecked());
   await nav('홈').click();
-  await page.getByTestId('today-dialogue').waitFor();
+  await page.getByTestId('course').waitFor();
   check('홈 취약 표현 4 → 5 반영', await visible(page.getByText('다시 만나면 좋은 표현 5개', { exact: false })));
 
   // 5. 즐겨찾기 화면
@@ -208,7 +209,7 @@ async function runSuite(label, contextOptions) {
   await page.getByRole('alertdialog').getByRole('button', { name: '샘플 삭제' }).click();
   await page.getByRole('button', { name: '샘플 데이터 다시 넣기' }).waitFor();
   check('샘플 삭제 후 레코드 0', await textIs(page.getByTestId('total-records'), 0));
-  await page.goto(BASE);
+  await page.goto(`${BASE}/?step=dialogue`);
   await page.getByTestId('today-dialogue').waitFor();
   check('샘플 삭제 후 홈 빈 상태', (await textIs(stat(page, '모은 표현'), 0)) && (await visible(page.getByText('학습할 대화문이 없어요'))));
   await checkOverflow('대시보드(빈 상태)');

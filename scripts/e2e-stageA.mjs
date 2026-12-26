@@ -97,7 +97,7 @@ async function suite(label, device, isPortrait) {
   const navName = isPortrait ? '하단 메뉴' : '주 메뉴';
   const nav = (name) => page.getByRole('navigation', { name: navName }).getByRole('link', { name, exact: true });
 
-  await page.goto(BASE);
+  await page.goto(`${BASE}/?step=dialogue`);
   await page.getByTestId('today-dialogue').waitFor();
   await settle();
   const before = await dumpDb(page);
@@ -123,7 +123,9 @@ async function suite(label, device, isPortrait) {
   check('홈: 이어서 할 단계 표시', /2단계.*3단계/.test((await page.getByTestId('today-step').textContent()) ?? ''));
   check('홈: 예상 소요 시간', await visible(today.getByText(/약 \d+분/)));
   check('홈: 작은 목표 (실패 표현 없음)', await visible(page.getByTestId('small-goal')));
+  await page.getByTestId('course-step-review').click();
   const reviewCard = page.getByTestId('today-review');
+  await reviewCard.waitFor();
   check('홈: 오늘의 복습 — 대화문 단위(오늘 복습할 Day 또는 다음 복습일 안내)', (await visible(reviewCard.getByText('오늘의 복습'))) && (await reviewCard.locator('[data-testid="review-sentence"], [data-testid="review-next-date"], [data-testid="review-empty"]').count()) === 1);
   check('홈: 성장 기록 한 줄 (외운 대화문·모은 표현·이번 주)', (await visible(page.getByTestId('stat-외운 대화문'))) && (await visible(page.getByTestId('stat-모은 표현'))) && (await visible(page.getByTestId('stat-이번 주'))));
   const cheer1 = await page.getByTestId('home-cheer').textContent();
@@ -135,6 +137,7 @@ async function suite(label, device, isPortrait) {
   await page.screenshot({ path: `${SHOTS}/sA-${label}-01-home-full.png`, fullPage: true });
 
   // 오늘의 대화문 → 상세
+  await page.getByTestId('course-step-dialogue').click();
   await today.getByRole('link', { name: /대화문 먼저 읽어 보기/ }).click();
   check('대화문 먼저 읽어 보기 → 대화문 상세', await visible(page.getByRole('heading', { name: '저녁 메뉴 정하기' })));
   await look('02-dialogue-detail');
@@ -190,7 +193,7 @@ async function suite(label, device, isPortrait) {
   await look('14-settings');
 
   // 새로고침해도 같음
-  await page.goto(BASE);
+  await page.goto(`${BASE}/?step=dialogue`);
   await page.getByTestId('today-dialogue').waitFor();
   await settle();
   const after = await dumpDb(page);

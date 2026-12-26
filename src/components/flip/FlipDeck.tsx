@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { MISSIONS, missionExamples } from '@/services/notebook/notebook';
 
@@ -32,7 +32,22 @@ const shuffled = (ids: string[]) => {
  * 🃏 한→영 뒤집어 보기 (AI 없음) — 한국어 뜻만 보이는 카드, 탭하면 영어.
  * limit가 있으면 섞은 순서에서 그만큼만 보여 주고 🔀 섞기로 다른 카드를 뽑는다.
  */
-export function FlipDeck({ cards, skipped = 0, skippedLabel = '뜻을 안 적은 표현', limit, prefix = 'flip' }: { cards: FlipDeckCard[]; skipped?: number; skippedLabel?: string; limit?: number; prefix?: string }) {
+export function FlipDeck({
+  cards,
+  skipped = 0,
+  skippedLabel = '뜻을 안 적은 표현',
+  limit,
+  prefix = 'flip',
+  onComplete,
+}: {
+  cards: FlipDeckCard[];
+  skipped?: number;
+  skippedLabel?: string;
+  limit?: number;
+  prefix?: string;
+  /** 보이는 카드를 모두 한 번씩 뒤집으면 (한 번만) */
+  onComplete?: () => void;
+}) {
   const [order, setOrder] = useState<string[]>(() => shuffled(cards.map((c) => c.id)));
   const [opened, setOpened] = useState<string[]>([]);
   // 정답을 본 카드마다 변형 미션 1개 (↻로 바꾸기) · 예문 펼침
@@ -51,10 +66,21 @@ export function FlipDeck({ cards, skipped = 0, skippedLabel = '뜻을 안 적은
   };
   const flipCard = (id: string, on: boolean) => {
     setOpened((o) => (on ? o.filter((x) => x !== id) : [...o, id]));
+    if (!on) setSeen((x) => (x.includes(id) ? x : [...x, id]));
     if (!on && mission[id] === undefined) setMission((m) => ({ ...m, [id]: randomMission() }));
     if (on) setExOpen((e) => e.filter((x) => x !== id));
   };
   const more = !!limit && cards.length > limit;
+  // 한 번이라도 뒤집어 본 카드 — 다 보면 onComplete
+  const [seen, setSeen] = useState<string[]>([]);
+  const completed = useRef(false);
+  const allSeen = shown.length > 0 && shown.every((c) => seen.includes(c.id));
+  useEffect(() => {
+    if (allSeen && !completed.current) {
+      completed.current = true;
+      onComplete?.();
+    }
+  }, [allSeen, onComplete]);
 
   if (!cards.length)
     return (
@@ -75,6 +101,12 @@ export function FlipDeck({ cards, skipped = 0, skippedLabel = '뜻을 안 적은
         <p className="mr-auto text-xs text-subtle">
           한국어 뜻을 보고 영어를 떠올린 뒤 카드를 탭해요 · 뒤집은 카드 <b data-testid={`${prefix}-count`}>{opened.length}</b>/{shown.length}
           {more && <span> (전체 {cards.length}장 중)</span>}
+          {allSeen && (
+            <b className="text-ok" data-testid={`${prefix}-complete`}>
+              {' '}
+              · ✓ 다 봤어요
+            </b>
+          )}
           {skipped > 0 && (
             <span data-testid={`${prefix}-skipped`}>
               {' '}

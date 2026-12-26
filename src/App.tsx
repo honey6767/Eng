@@ -28,6 +28,7 @@ import { SituPracticePage } from './pages/SituPracticePage';
 import { ChatPage } from '@/pages/ChatPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { DrillPage } from '@/pages/DrillPage';
+import { SpeakPage } from '@/pages/SpeakPage';
 import { useEffect } from 'react';
 import { prepController } from '@/services/prep';
 
@@ -84,6 +85,7 @@ export default function App() {
             <Route path="review/situ/:itemId" element={<SituPracticePage />} />
             <Route path="chat" element={<ChatPage />} />
             <Route path="practice" element={<PracticePage />} />
+            <Route path="speak" element={<SpeakPage />} />
             <Route path="drill" element={<DrillPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="collection" element={<CollectionPage />} />

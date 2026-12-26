@@ -137,7 +137,7 @@ async function main() {
     const a = await ctxA.newPage();
     watch(a);
     await a.goto(BASE);
-    await a.getByTestId('today-dialogue').waitFor();
+    await a.getByTestId('course').waitFor();
     await addUserTraces(a);
     await openSettings(a);
     const beforeA = await dumpDb(a);
@@ -223,7 +223,7 @@ async function main() {
     await b.waitForTimeout(400);
     check('임시 복사본 목록에 표시', await b.getByTestId('snapshot-list').isVisible());
     await b.screenshot({ path: `${SHOTS}/sB0-04-after-restore.png`, fullPage: true });
-    check('복원 후 홈 정상 표시', await (async () => { await b.goto(BASE); return b.getByTestId('today-dialogue').waitFor({ timeout: 6000 }).then(() => true, () => false); })());
+    check('복원 후 홈 정상 표시', await (async () => { await b.goto(BASE); return b.getByTestId('course').waitFor({ timeout: 6000 }).then(() => true, () => false); })());
 
     // ── 기기 A: 같은 파일 다시 복원 (병합) ──
     console.log('\n── 기기 A: 같은 파일 병합 복원 · 잘못된 파일 ──');
