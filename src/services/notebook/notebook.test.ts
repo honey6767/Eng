@@ -218,3 +218,43 @@ describe('🃏 단계별 힌트', () => {
     expect(partialHint('give sb a hand')).toBe('give sb ...');
   });
 });
+
+describe('🃏 뒤집기 카드 뽑는 기준', () => {
+  const bm = (id: string, text: string, contextEn: string, contextKo: string, meaningKo = '') => ({ id, text, contextEn, contextKo, meaningKo, removedAt: null });
+  it('문장 나누기: . ? ! 기준 · 말줄임표·약어는 안 나눔', async () => {
+    const { splitSentences } = await import('./notebook');
+    expect(splitSentences('Wait, is that still a thing? I thought it was over. Wow!')).toEqual(['Wait, is that still a thing?', 'I thought it was over.', 'Wow!']);
+    expect(splitSentences('Well... I met Mr. Kim at 7 p.m. yesterday.')).toEqual(['Well... I met Mr. Kim at 7 p.m. yesterday.']);
+    expect(splitSentences('잠시만, 그것도 아직 유행인 거야? 난 끝난 줄 알았어.')).toEqual(['잠시만, 그것도 아직 유행인 거야?', '난 끝난 줄 알았어.']);
+  });
+  it('같은 한국어 뜻(같은 줄에서 저장한 두 표현)·같은 영어는 한 장만', () => {
+    const line = ['Wait, is that still a thing?', '잠시만, 그것도 아직 유행인 거야?'] as const;
+    const { cards } = buildFlipCards({
+      mine: [{ id: 'm', en: 'Still a thing', ko: '아직 유행이다', removedAt: null }],
+      bookmarks: [bm('b1', 'still a thing', ...line), bm('b2', 'is that', ...line), bm('b3', 'wait', ...line)],
+      favorites: [],
+    });
+    expect(cards.map((c) => c.en)).toEqual(['Still a thing', 'is that']);
+    expect(new Set(cards.map((c) => c.ko)).size).toBe(cards.length);
+  });
+  it('여러 문장 대사 → 문장별 카드(원문 예문 = 전체) · 문장 수가 안 맞으면 뺌', () => {
+    const { cards, tooLong } = buildFlipCards({
+      mine: [],
+      bookmarks: [
+        bm('b1', 'Wait, is that still a thing? I thought it was over.', 'Wait, is that still a thing? I thought it was over.', '잠시만, 그것도 아직 유행인 거야? 난 끝난 줄 알았어.'),
+        bm('b2', 'No way. Seriously? Tell me more.', 'No way. Seriously? Tell me more.', '말도 안 돼, 진짜? 더 얘기해 봐.'),
+      ],
+      favorites: [],
+    });
+    expect(cards.map((c) => [c.id, c.en, c.ko])).toEqual([
+      ['b1#0', 'Wait, is that still a thing?', '잠시만, 그것도 아직 유행인 거야?'],
+      ['b1#1', 'I thought it was over.', '난 끝난 줄 알았어.'],
+    ]);
+    expect(cards[0].example?.en).toBe('Wait, is that still a thing? I thought it was over.');
+    expect(tooLong).toBe(1);
+  });
+  it('줄 해석 앞면 카드는 그 표현이 든 문장의 해석만', () => {
+    const { cards } = buildFlipCards({ mine: [], bookmarks: [bm('b', 'drift off', 'I was so tired. I drift off fast.', '너무 피곤했어. 금방 잠들어.')], favorites: [] });
+    expect(cards[0]).toMatchObject({ en: 'drift off', ko: '금방 잠들어.', koIsLine: true });
+  });
+});

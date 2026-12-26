@@ -104,8 +104,8 @@ export function ExpressionsPage() {
               prefix="note-flip"
               limit={FLIP_LIMIT}
               cards={loaded.flip.cards.map((c) => ({ id: c.id, en: c.en, ko: c.ko, koIsLine: c.koIsLine, tag: FLIP_SOURCE_LABEL[c.source], example: c.example }))}
-              skipped={loaded.flip.skipped}
-              skippedLabel="뜻이 없는 표현"
+              skipped={loaded.flip.skipped + loaded.flip.tooLong}
+              skippedLabel={loaded.flip.tooLong ? (loaded.flip.skipped ? '뜻이 없거나 한 문장씩 나눌 수 없는 표현' : '한 문장씩 나눌 수 없는 긴 대사') : '뜻이 없는 표현'}
               onComplete={() => {
                 setFlipDone(true);
                 void speakStore.mark(toDateKey(new Date()), 'flip', 'done');

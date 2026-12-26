@@ -30,31 +30,100 @@ export interface FlipInput {
   favorites: Pick<Expression, 'id' | 'text' | 'meaningKo' | 'isFavorite'>[];
 }
 
-/** 뒤집기 카드 — 뜻이 없는 표현은 빼고, 빠진 수를 함께 돌려준다 */
-export function buildFlipCards(input: FlipInput): { cards: FlipCard[]; skipped: number } {
-  const seen = new Set<string>();
+/** 약어 뒤 마침표는 문장 끝이 아님 */
+const ABBR = /\b(mr|mrs|ms|dr|st|vs|etc|a\.m|p\.m|e\.g|i\.e|no)\.["”')\]]*$/i;
+/** 문장 끝: ? ! 또는 마침표 1개 (말줄임 ... · … 은 문장 안으로 봄) */
+const SENT_END = /([?!]|(?<!\.)\.)["”')\]]*$/;
+
+/** 마침표·물음표·느낌표 기준으로 문장 나누기 (말줄임표·약어는 나누지 않음) */
+export function splitSentences(text: string): string[] {
+  const words = text.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  const out: string[] = [];
+  let cur: string[] = [];
+  for (const w of words) {
+    cur.push(w);
+    if (SENT_END.test(w) && !ABBR.test(w)) {
+      out.push(cur.join(' '));
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur.join(' '));
+  // 글자 없는 조각(문장부호만)은 앞 문장에 붙임
+  return out.reduce<string[]>((acc, t) => {
+    if (!/[\p{L}\p{N}]/u.test(t) && acc.length) acc[acc.length - 1] += ` ${t}`;
+    else acc.push(t);
+    return acc;
+  }, []);
+}
+
+/** 한국어 뜻 비교용 (공백·문장부호·대소문자 무시) */
+const koKey = (ko: string) => ko.toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+
+/**
+ * 뒤집기 카드 — 한 카드에는 표현 1개 또는 짧은 1문장만.
+ * - 같은 영어 · 같은 한국어 뜻은 한 장만 (먼저 나온 것)
+ * - 여러 문장짜리 대사는 영어·한국어 문장 수가 맞으면 문장별 카드로 나누고(원문 예문 = 전체 대사),
+ *   맞지 않으면 짝을 알 수 없어서 뺀다(tooLong)
+ * - 줄 해석을 앞면으로 쓰는 표현 카드는 그 표현이 든 문장의 해석만
+ * - 뜻이 없는 표현은 빼고 수를 센다(skipped)
+ */
+export function buildFlipCards(input: FlipInput): { cards: FlipCard[]; skipped: number; tooLong: number } {
+  const seenEn = new Set<string>();
+  const seenKo = new Set<string>();
+  const cardEn = new Set<string>();
   const cards: FlipCard[] = [];
   let skipped = 0;
-  const push = (id: string, en: string, ko: string, source: FlipSource, koIsLine = false, example?: FlipCard['example']) => {
-    const key = normKey(en);
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    const k = ko.replace(/\s+/g, ' ').trim();
+  let tooLong = 0;
+  const clean = (x: string) => x.replace(/\s+/g, ' ').trim();
+  const add = (id: string, en: string, ko: string, source: FlipSource, koIsLine: boolean, example?: FlipCard['example']) => {
+    const ek = normKey(en);
+    const kk = koKey(ko);
+    if (!ek || !kk || seenKo.has(kk) || cardEn.has(ek)) return;
+    seenEn.add(ek);
+    cardEn.add(ek);
+    seenKo.add(kk);
+    cards.push({ id, en, ko, source, koIsLine, ...(example ? { example } : {}) });
+  };
+  const push = (id: string, en: string, ko: string, source: FlipSource, koIsLine = false, example?: FlipCard['example'], lineEn?: string) => {
+    const e = clean(en);
+    let k = clean(ko);
+    const key = normKey(e);
+    if (!key || seenEn.has(key)) return;
+    seenEn.add(key);
     if (!k) {
       skipped++;
       return;
     }
-    cards.push({ id, en: en.replace(/\s+/g, ' ').trim(), ko: k, source, koIsLine, ...(example ? { example } : {}) });
+    const ens = splitSentences(e);
+    if (!koIsLine && ens.length > 1) {
+      const kos = splitSentences(k);
+      if (kos.length !== ens.length) {
+        tooLong++;
+        return;
+      }
+      const whole = example ?? { en: e, ko: k };
+      ens.forEach((s, i) => add(`${id}#${i}`, s, kos[i], source, false, whole));
+      return;
+    }
+    if (koIsLine && lineEn) {
+      const ls = splitSentences(lineEn);
+      const ks = splitSentences(k);
+      if (ls.length > 1 && ls.length === ks.length) {
+        const i = ls.findIndex((x) => ` ${normKey(x)} `.includes(` ${key} `));
+        if (i >= 0) k = ks[i];
+      }
+    }
+    add(id, e, k, source, koIsLine, example);
   };
   for (const c of input.mine) if (!c.removedAt) push(c.id, c.en, c.ko, 'mine');
   for (const b of input.bookmarks) {
     if (b.removedAt || b.autoFromMistake) continue;
     const line = normKey(b.contextEn) && normKey(b.contextEn) !== normKey(b.text) ? { en: b.contextEn.trim(), ko: b.contextKo.trim() } : undefined;
     if (b.meaningKo?.trim()) push(b.id, b.text, b.meaningKo, 'bookmark', false, line);
-    else push(b.id, b.text, b.contextKo, 'bookmark', normKey(b.text) !== normKey(b.contextEn), line);
+    else push(b.id, b.text, b.contextKo, 'bookmark', normKey(b.text) !== normKey(b.contextEn), line, b.contextEn);
   }
   for (const f of input.favorites) if (f.isFavorite) push(f.id, f.text, f.meaningKo, 'favorite');
-  return { cards, skipped };
+  return { cards, skipped, tooLong };
 }
 
 /** 비교용 단어 줄 (앞뒤 공백 포함) */
