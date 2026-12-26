@@ -18,8 +18,7 @@ import {
   type SpeakQuestion,
   type SpeakSession,
 } from '@/services/speak';
-import type { Mission } from '@/services/mission/mission';
-import { MissionBox } from '@/components/mission/MissionBox';
+import { missionLabel, randomMission, type MissionKind } from '@/services/mission/mission';
 import { recognitionSupported, speakEnglish, ttsSupported, useRecognition } from '@/hooks/useSpeech';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -45,7 +44,7 @@ export function SpeakPage() {
   const [phase, setPhase] = useState<Phase>('intro');
   const [index, setIndex] = useState(0);
   const [grades, setGrades] = useState<Record<string, SpeakGrade>>({});
-  const [twists, setTwists] = useState<{ card: SpeakCard; mission: Mission }[]>([]);
+  const [twists, setTwists] = useState<{ card: SpeakCard; mission: MissionKind }[]>([]);
   const [mine, setMine] = useState<{ question: SpeakQuestion; use: SpeakCard[] }[]>([]);
   const finished = useRef(false);
 
@@ -368,7 +367,8 @@ function RecallCard({ card, no, total, onGrade }: { card: SpeakCard; no: number;
   );
 }
 
-function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; mission: Mission }; no: number; total: number; onNext: () => void }) {
+function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; mission: MissionKind }; no: number; total: number; onNext: () => void }) {
+  const [mission, setMission] = useState<MissionKind>(item.mission);
   return (
     <Card className="space-y-4 p-6" data-testid="speak-card" data-round="twist">
       <p className="text-sm font-bold">
@@ -378,8 +378,14 @@ function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; missi
         <p className="en text-[22px] font-extrabold">{item.card.chunk}</p>
         {item.card.chunkKo && <p className="text-sm text-muted">{item.card.chunkKo}</p>}
       </div>
-      <p className="text-sm font-semibold">이 표현을 넣어서, 아래 미션대로 말해요</p>
-      <MissionBox prefix="speak" initial={item.mission} />
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full bg-butter px-4 py-2 text-[17px] font-extrabold text-butter-ink" data-testid="speak-mission" data-kind={mission}>
+          🎯 {missionLabel(mission)}
+        </span>
+        <button type="button" onClick={() => setMission((m) => randomMission(Math.random, [m]))} className="rounded-full px-3 py-1.5 text-sm font-bold text-brand hover:bg-brand-soft" data-testid="speak-mission-next">
+          ↻ 다른 미션
+        </button>
+      </div>
       <MicBox chunks={[item.card.chunk]} />
       <Button className="w-full" onClick={onNext} data-testid="speak-next">
         {no < total ? '다음' : '③ 내 얘기로 대답으로'}

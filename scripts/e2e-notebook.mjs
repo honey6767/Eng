@@ -189,41 +189,32 @@ try {
   const c = cards.filter({ hasText: '스르르 잠들다' });
   await c.tap();
   check('탭하면 영어', (await c.getAttribute('data-open')) === '1' && /drift off/.test(await c.innerText()) && (await page.getByTestId('note-flip-count').innerText()) === '1');
-  // 3단 랜덤 변형 미션 · 힌트 예문
+  // 열린 카드: 미션·상황극·힌트 예문 없이 가볍게 (원문 예문 한 줄만)
   const li = page.locator('li', { has: c });
-  const mission = li.getByTestId('note-flip-mission');
-  const combo = async () => ({ pattern: await mission.getAttribute('data-pattern'), link: await mission.getAttribute('data-link'), form: await mission.getAttribute('data-form'), tense: await mission.getAttribute('data-tense') });
-  const m1 = await combo();
-  const PATTERNS = ['want to', 'like to', 'need to', 'have to', 'used to', 'try to', 'be going to', 'be able to', 'be ~ing', 'be supposed to', 'be used to'];
-  check(
-    '정답을 보면 3단 미션 배지 (시제·형태 / 필수 패턴 / 연결고리·문장 조합)',
-    PATTERNS.includes(m1.pattern) && ['if', 'when', 'before / after', 'although, even though', 'because'].includes(m1.link) && ['현재', '과거', '미래', '조동사'].includes(m1.tense) && ['평서문', '부정문', '의문문', '육하원칙 의문문'].includes(m1.form) && /평서문 \+ (평서문|부정문)|의문문 \+ 평서문/.test(await li.getByTestId('note-flip-mission-link').innerText()),
-    JSON.stringify(m1),
-  );
-  check('몰입 안내 + 🎭 상황극 태그', /오늘의 일기처럼, 실제로 나에게 있었던 일로 한 문장만 말해 보세요/.test(await li.innerText()) && /🎭 .+듯이/.test(await li.getByTestId('note-flip-situation').innerText()));
-  check('가린 카드에는 미션 없음', (await page.getByTestId('note-flip-mission').count()) === 1);
-  await li.getByTestId('note-flip-mission-next').tap();
-  const m2 = await combo();
-  check('↻ 다른 조합 → 필수 패턴이 다른 새 조합', PATTERNS.includes(m2.pattern) && m2.pattern !== m1.pattern, `${m1.pattern} → ${m2.pattern}`);
-  check('힌트 예문은 눌러야 보임', (await li.getByTestId('note-flip-example').count()) === 0);
-  await li.getByTestId('note-flip-example-toggle').tap();
-  const fixedParts = await li.getByTestId('note-flip-example-fixed').allInnerTexts();
-  const slots = await li.getByTestId('note-flip-example-slot').allInnerTexts();
-  const fixedStyle = await li.getByTestId('note-flip-example-fixed').first().evaluate((el) => ({ w: getComputedStyle(el).fontWeight, c: getComputedStyle(el).color }));
-  const slotStyle = await li.getByTestId('note-flip-example-slot').first().evaluate((el) => getComputedStyle(el).fontWeight);
-  check('힌트 예문: 완성형 문장 + 한국어 · 연결고리가 뼈대에 들어 있음', fixedParts.length >= 2 && slots.length >= 1 && (await li.getByTestId('note-flip-example-ko').innerText()).length > 3 && fixedParts.some((f) => m2.link.split(/\s*[/,]\s*/).includes(f.toLowerCase())), `${fixedParts.join('|')} / ${slots.join('|')}`);
-  check('뼈대는 굵은 빨간 글씨, 바꿔 끼울 부분은 [ ] 기본 글씨', Number(fixedStyle.w) >= 700 && /rgb\(217, 45, 32\)/.test(fixedStyle.c) && Number(slotStyle) < 600 && slots.every((t) => /^\[.+\]$/.test(t)), `${JSON.stringify(fixedStyle)} / ${slotStyle}`);
-  check('안내: 강조된 틀은 그대로, [ ] 부분을 바꿔 말하기', /강조된 틀은 그대로 두고, \[ \] 부분을/.test(await li.getByTestId('note-flip-example').innerText()));
+  check('뒤집기 카드에는 미션 배지·상황극·힌트 예문 없음', (await page.locator('[data-testid^="note-flip-mission"], [data-testid="note-flip-situation"], [data-testid="note-flip-example-toggle"]').count()) === 0);
+  check('열린 카드에는 힌트 버튼 없음', (await li.getByTestId('note-flip-hint').count()) === 0);
+  // 단계별 빈칸 힌트 (다른 카드에서)
+  const hc = cards.filter({ hasText: '오늘은 여기까지 하다' });
+  const hli = page.locator('li', { has: hc });
+  check('가린 카드: 💡 힌트 1/2 버튼 · 아직 힌트 글자 없음', /힌트 1\/2/.test(await hli.getByTestId('note-flip-hint').innerText()) && (await hli.getByTestId('note-flip-hint-text').count()) === 0);
+  await hli.getByTestId('note-flip-hint').tap();
+  const h1 = await hli.getByTestId('note-flip-hint-text').innerText();
+  check('힌트 1번: 첫 글자만 남기고 빈칸', h1 === 'c___ i_ a d__' && (await hli.getByTestId('note-flip-hint-text').getAttribute('data-level')) === '1' && (await hc.getAttribute('data-open')) === '0', h1);
+  await hli.getByTestId('note-flip-hint').tap();
+  const h2 = await hli.getByTestId('note-flip-hint-text').innerText();
+  check('힌트 2번: 앞부분만 살짝 공개 · 힌트 버튼은 끝', h2 === 'call it ...' && (await hli.getByTestId('note-flip-hint').count()) === 0, h2);
+  await page.screenshot({ path: `${SHOTS}/notebook-03b-flip-hint.png` });
+  await hc.tap();
+  check('카드 탭 → 전체 영어 · 힌트 줄은 사라짐', (await hc.getAttribute('data-open')) === '1' && /call it a d(ay|ya)/.test(await hc.innerText()) && (await hli.getByTestId('note-flip-hint-text').count()) === 0);
   const src = li.getByTestId('note-flip-example-source');
   check('내 청크: 그 표현으로 만든 대화문 속 줄을 원문 예문으로', (await src.count()) === 1 && /drift off/i.test(await src.innerText()), (await src.count()) ? await src.innerText() : '없음');
   await page.screenshot({ path: `${SHOTS}/notebook-03-flip.png` });
   const gc = cards.filter({ hasText: '간단히 먹다' });
   await gc.tap();
   const gli = page.locator('li', { has: gc });
-  await gli.getByTestId('note-flip-example-toggle').tap();
   check('북마크: 저장한 줄을 원문 예문으로', /Want to grab a bite after work\?[\s\S]*퇴근하고 간단히 뭐 먹을래\?/.test(await gli.getByTestId('note-flip-example-source').innerText()));
   await c.tap();
-  check('카드를 다시 가리면 미션·예문도 접힘', (await li.getByTestId('note-flip-mission').count()) === 0);
+  check('카드를 다시 가리면 원문 예문도 접히고 힌트 버튼이 다시', (await li.getByTestId('note-flip-example-source').count()) === 0 && (await li.getByTestId('note-flip-hint').count()) === 1);
 
   // ── 5. ✍️ 내가 모은 표현: 비슷한 표현 · ✏️ · 🗑 ──
   await page.getByTestId('note-tab-mine').tap();

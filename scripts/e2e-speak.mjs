@@ -213,25 +213,24 @@ try {
     () => true,
     () => false,
   );
-  const tw = page.getByTestId('speak-mission');
-  check('② 바꿔 말하기: 같은 표현 + 3단 미션 배지(시제·형태 / 필수 패턴 / 연결고리)', hasTwist && !!(await tw.getAttribute('data-pattern')) && !!(await tw.getAttribute('data-link')) && (await page.getByTestId('speak-mission-form').count()) === 1 && (await page.getByTestId('speak-situation').count()) === 1);
+  const MK = ['past', 'negative', 'question', 'because', 'when'];
+  check('② 바꿔 말하기: 같은 표현 + 미션 배지 딱 1개', hasTwist && MK.includes(await page.getByTestId('speak-mission').getAttribute('data-kind')) && (await page.getByTestId('speak-mission').count()) === 1 && /과거형으로|부정문으로|의문문으로|because 붙여서|when 붙여서/.test(await page.getByTestId('speak-mission').innerText()));
+  check('상황극 태그·힌트 예문·긴 안내 없음', (await page.locator('[data-testid="speak-situation"], [data-testid="speak-example-toggle"]').count()) === 0 && !/오늘의 일기처럼/.test(await twist.innerText()));
   let twists = 0;
-  const twistPatterns = [];
+  const twistKinds = [];
   while (await twist.count()) {
-    twistPatterns.push(await page.getByTestId('speak-mission').getAttribute('data-pattern'));
+    twistKinds.push(await page.getByTestId('speak-mission').getAttribute('data-kind'));
     if (twists === 0) {
-      await page.getByTestId('speak-example-toggle').tap();
-      check('💡 힌트 예문: 굵은 빨간 뼈대 + [ ] 자리 + 한국어', (await page.getByTestId('speak-example-fixed').count()) >= 2 && (await page.getByTestId('speak-example-slot').count()) >= 1 && (await page.getByTestId('speak-example-ko').innerText()).length > 3);
       await page.screenshot({ path: `${SHOTS}/speak-05-twist.png` });
-      const before = await page.getByTestId('speak-mission').getAttribute('data-pattern');
+      const before = twistKinds[0];
       await page.getByTestId('speak-mission-next').tap();
-      check('↻ 다른 조합', (await page.getByTestId('speak-mission').getAttribute('data-pattern')) !== before && (await page.getByTestId('speak-example').count()) === 0);
+      check('↻ 다른 미션', MK.includes(await page.getByTestId('speak-mission').getAttribute('data-kind')) && (await page.getByTestId('speak-mission').getAttribute('data-kind')) !== before);
     }
     await page.getByTestId('speak-next').tap();
     twists++;
     await page.waitForTimeout(80);
   }
-  check('바꿔 말하기 최대 3개 · 표현마다 필수 패턴이 다름', twists >= 1 && twists <= 3 && new Set(twistPatterns).size === twistPatterns.length, `${twists}개 ${twistPatterns.join(', ')}`);
+  check('바꿔 말하기 최대 3개 · 표현마다 다른 미션', twists >= 1 && twists <= 3 && new Set(twistKinds).size === twistKinds.length, `${twists}개 ${twistKinds.join(', ')}`);
 
   // ── 5. ③ 내 얘기로 대답 ──
   const mine = page.locator('[data-testid="speak-card"][data-round="mine"]');

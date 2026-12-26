@@ -201,3 +201,20 @@ describe('내 청크 ↔ 북마크 자동 합치기', () => {
     expect((await pool.listChunks()).map((c) => c.en)).toEqual(['drift off']);
   });
 });
+
+describe('🃏 단계별 힌트', () => {
+  it('1단계: 첫 글자만 남기고 빈칸 · 바뀌는 자리(~)와 한 글자 단어·끝 문장부호는 그대로', async () => {
+    const { initialsHint } = await import('./notebook');
+    expect(initialsHint("I haven't had ~ in a while")).toBe('I h______ h__ ~ i_ a w____');
+    expect(initialsHint('Call it a day!')).toBe('C___ i_ a d__!');
+    expect(initialsHint('stay up late + ~ing')).toBe('s___ u_ l___ + ~ing');
+  });
+  it('2단계: 앞부분만 — 바뀌는 자리까지, 아니면 앞 1~2단어, 한 단어는 앞 절반', async () => {
+    const { partialHint } = await import('./notebook');
+    expect(partialHint("I haven't had ~ in a while")).toBe("I haven't had ~ ...");
+    expect(partialHint('call it a day')).toBe('call it ...');
+    expect(partialHint('drift off')).toBe('drift ...');
+    expect(partialHint('procrastinate')).toBe('procras...');
+    expect(partialHint('give sb a hand')).toBe('give sb ...');
+  });
+});

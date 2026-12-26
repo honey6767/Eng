@@ -1,6 +1,6 @@
 import { normKey } from '@/repositories/mistakeStore';
 import type { PracticeQuestion } from '@/services/mistakes/practice';
-import { randomMission, type Mission } from '@/services/mission/mission';
+import { randomMission, type MissionKind } from '@/services/mission/mission';
 import type { Dialogue } from '@/types/models';
 
 /**
@@ -237,14 +237,14 @@ export function buildSpeakCards(fresh: SpeakCard[], stats: Record<string, SpeakS
   return out;
 }
 
-/** ② 바꿔 말하기 — 순발력에서 덜 막힌 표현부터, 표현마다 필수 패턴이 다른 3단 미션 */
-export function buildTwists(cards: SpeakCard[], grades: Record<string, SpeakGrade>, rand: () => number = Math.random): { card: SpeakCard; mission: Mission }[] {
+/** ② 바꿔 말하기 — 순발력에서 덜 막힌 표현부터, 표현마다 다른 미션 1개 */
+export function buildTwists(cards: SpeakCard[], grades: Record<string, SpeakGrade>, rand: () => number = Math.random): { card: SpeakCard; mission: MissionKind }[] {
   const rank = (c: SpeakCard) => ({ fast: 0, slow: 1, fail: 2 })[grades[c.key] ?? 'slow'];
   const sorted = cards.filter((c) => !c.whole).sort((a, b) => rank(a) - rank(b));
-  const used: string[] = [];
+  const used: MissionKind[] = [];
   return sorted.slice(0, SPEAK_TWIST_MAX).map((card) => {
-    const mission = randomMission(rand, { patterns: used });
-    used.push(mission.example.pattern);
+    const mission = randomMission(rand, used);
+    used.push(mission);
     return { card, mission };
   });
 }

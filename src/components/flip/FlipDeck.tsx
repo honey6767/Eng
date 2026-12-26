@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { MissionBox } from '@/components/mission/MissionBox';
+import { initialsHint, partialHint } from '@/services/notebook/notebook';
 
 export interface FlipDeckCard {
   id: string;
@@ -45,6 +45,8 @@ export function FlipDeck({
 }) {
   const [order, setOrder] = useState<string[]>(() => shuffled(cards.map((c) => c.id)));
   const [opened, setOpened] = useState<string[]>([]);
+  // 카드별 힌트 단계 (1 = 첫 글자 빈칸 · 2 = 앞부분 공개)
+  const [hints, setHints] = useState<Record<string, 1 | 2>>({});
   const shown = useMemo(() => {
     const rank = new Map(order.map((id, i) => [id, i]));
     const all = [...cards].sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
@@ -53,9 +55,15 @@ export function FlipDeck({
   const reshuffle = () => {
     setOrder(shuffled(cards.map((c) => c.id)));
     setOpened([]);
+    setHints({});
   };
   const flipCard = (id: string, on: boolean) => {
     setOpened((o) => (on ? o.filter((x) => x !== id) : [...o, id]));
+    if (on)
+      setHints((h) => {
+        const { [id]: _drop, ...rest } = h;
+        return rest;
+      });
     if (!on) setSeen((x) => (x.includes(id) ? x : [...x, id]));
   };
   const more = !!limit && cards.length > limit;
@@ -108,7 +116,10 @@ export function FlipDeck({
         <Button
           size="sm"
           variant="ghost"
-          onClick={() => setOpened([])}
+          onClick={() => {
+            setOpened([]);
+            setHints({});
+          }}
           data-testid={`${prefix}-reset`}
         >
           모두 가리기
@@ -131,19 +142,31 @@ export function FlipDeck({
                 {c.koIsLine && !on && <span className="text-[11px] text-subtle">(이 문장 속 표현)</span>}
                 {on ? <span className="en mt-0.5 text-[17px] font-bold text-brand">{c.en}</span> : <span className="mt-0.5 text-xs text-subtle">탭해서 영어 보기{c.tag ? ` · ${c.tag}` : ''}</span>}
               </button>
-              {on && (
-                <div className="border-t border-brand/20 px-4 py-2.5">
-                  {/* 카드를 열 때마다 새 조합 (닫으면 사라짐) */}
-                  <MissionBox prefix={prefix} compact>
-                    {c.example && (
-                      <p className="rounded-lg bg-canvas px-2.5 py-1.5 text-xs" data-testid={`${prefix}-example-source`}>
-                        <span className="font-semibold text-subtle">원문 예문 · </span>
-                        <span className="en text-ink">{c.example.en}</span>
-                        {c.example.ko && <span className="text-muted"> — {c.example.ko}</span>}
-                      </p>
-                    )}
-                  </MissionBox>
+              {!on && (
+                <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2">
+                  {hints[c.id] && (
+                    <span className="en min-w-0 flex-1 text-[15px] font-semibold tracking-wide text-brand" data-testid={`${prefix}-hint-text`} data-level={hints[c.id]}>
+                      {hints[c.id] === 1 ? initialsHint(c.en) : partialHint(c.en)}
+                    </span>
+                  )}
+                  {hints[c.id] !== 2 && (
+                    <button
+                      type="button"
+                      onClick={() => setHints((h) => ({ ...h, [c.id]: h[c.id] ? 2 : 1 }))}
+                      className="ml-auto rounded-full bg-canvas px-3 py-1 text-xs font-bold text-muted hover:text-brand"
+                      data-testid={`${prefix}-hint`}
+                    >
+                      💡 힌트 {hints[c.id] ? '2/2 · 앞부분 보기' : '1/2 · 첫 글자'}
+                    </button>
+                  )}
                 </div>
+              )}
+              {on && c.example && (
+                <p className="border-t border-brand/20 px-4 py-2 text-xs" data-testid={`${prefix}-example-source`}>
+                  <span className="font-semibold text-subtle">원문 예문 · </span>
+                  <span className="en text-ink">{c.example.en}</span>
+                  {c.example.ko && <span className="text-muted"> — {c.example.ko}</span>}
+                </p>
               )}
             </li>
           );

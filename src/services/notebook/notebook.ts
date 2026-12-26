@@ -141,3 +141,43 @@ export function lineWith(lines: { en: string; ko?: string }[], text: string): { 
   if (k.trim() === '') return undefined;
   return lines.find((l) => ` ${normKey(l.en)} `.includes(k) && normKey(l.en) !== normKey(text));
 }
+
+// ─────────────────────────────────────────────
+// 🃏 뒤집기 카드 단계별 힌트 (AI 없음)
+// ─────────────────────────────────────────────
+
+/** 바뀌는 자리 표시(~, +, sb, sth …)는 힌트에서도 그대로 둔다 */
+const HINT_KEEP = /^(~\S*|\+|\.\.\.|…|sb|sth|someone|something|somebody|one's)$/i;
+
+/** 1단계 — 단어마다 첫 글자만 남기고 나머지는 빈칸 (`I haven't had ~ in a while` → `I h______ h__ ~ i_ a w____`) */
+export function initialsHint(en: string): string {
+  return en
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .map((w) => {
+      if (HINT_KEEP.test(w)) return w;
+      const m = w.match(/^([^A-Za-z0-9]*)(.*?)([.,!?;:"”)]*)$/);
+      const [, lead, core, tail] = m ?? ['', '', w, ''];
+      if (core.length <= 1) return w;
+      return `${lead}${core[0]}${'_'.repeat(core.length - 1)}${tail}`;
+    })
+    .join(' ');
+}
+
+/**
+ * 2단계 — 앞부분만 살짝 공개.
+ * 앞쪽(4번째 단어까지)에 바뀌는 자리(~ 등)가 있으면 그 자리까지 (`I haven't had ~ ...`),
+ * 아니면 앞 1~2단어 (2단어 표현은 1단어), 한 단어 표현은 앞 절반 글자.
+ */
+export function partialHint(en: string): string {
+  const words = en.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+  if (!words.length) return '';
+  if (words.length === 1) {
+    const w = words[0].replace(/[.,!?]+$/, '');
+    return `${w.slice(0, Math.max(1, Math.ceil(w.length / 2)))}...`;
+  }
+  const slot = words.findIndex((w, i) => i > 0 && i <= 4 && HINT_KEEP.test(w));
+  const n = slot > 0 && slot < words.length - 1 ? slot + 1 : slot > 0 ? slot : Math.min(2, words.length - 1);
+  return `${words.slice(0, n).join(' ')} ...`;
+}
