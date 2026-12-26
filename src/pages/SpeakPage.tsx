@@ -18,7 +18,7 @@ import {
   type SpeakQuestion,
   type SpeakSession,
 } from '@/services/speak';
-import { missionLabel, randomMission, type MissionKind } from '@/services/mission/mission';
+import { missionHint, missionLabel, randomMission, type MissionKind } from '@/services/mission/mission';
 import { recognitionSupported, speakEnglish, ttsSupported, useRecognition } from '@/hooks/useSpeech';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -380,7 +380,7 @@ function TwistCard({ item, no, total, onNext }: { item: { card: SpeakCard; missi
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-butter px-4 py-2 text-[17px] font-extrabold text-butter-ink" data-testid="speak-mission" data-kind={mission}>
-          🎯 {missionLabel(mission)}
+          🎯 {missionLabel(mission)} <span className="text-sm font-semibold opacity-70">({missionHint(mission)})</span>
         </span>
         <button type="button" onClick={() => setMission((m) => randomMission(Math.random, [m]))} className="rounded-full px-3 py-1.5 text-sm font-bold text-brand hover:bg-brand-soft" data-testid="speak-mission-next">
           ↻ 다른 미션

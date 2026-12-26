@@ -1,3 +1,4 @@
+import { lineFix } from '@/repositories';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { useEffect } from 'react';
 import { Icon } from '@/components/ui/Icon';
@@ -53,6 +54,10 @@ export function AppShell() {
   }, [pathname]);
   // 앱 준비가 끝난 뒤(이 화면이 보일 때) 자동 동기화 시작 — 켜지 않은 기기는 아무것도 보내지 않는다
   useEffect(() => startAutoSync(), []);
+  // 알려 준 잘못된 해석 바로잡기 (정확히 같은 문장만 · 이미 고쳤으면 아무것도 안 함)
+  useEffect(() => {
+    void lineFix.applyKnownFixes().catch(() => undefined);
+  }, []);
 
   const isActive = (to: string) => (to === '/' ? pathname === '/' : to === '/review' ? REVIEW_PATHS.some((p) => pathname.startsWith(p)) : pathname.startsWith(to));
 

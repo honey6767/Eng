@@ -395,21 +395,26 @@ export function MemorizePage() {
       )}
 
       {(progress?.highestCompletedStep ?? 0) >= 5 && (
-        <p className="flex flex-wrap items-center justify-center gap-x-1 gap-y-1 text-center text-sm text-muted" data-testid="finish-practice">
-          <span className="font-semibold">➕ 추가 훈련</span>
-          {drillDone && (
-            <Badge tone="ok" className="mr-1">
-              <span data-testid="drill-done-badge">실전 변형 오늘 완료</span>
-            </Badge>
-          )}
-          <LinkButton to={`/drill?dialogue=${encodeURIComponent(dialogue.id)}`} size="sm" variant="ghost" data-testid="drill-open">
-            🎯 실전 변형
-          </LinkButton>
-          ·
-          <LinkButton to={`/practice?dialogue=${dialogue.id}`} size="sm" variant="ghost" data-testid="start-practice">
-            ✍️ 실전 영작 5문제
-          </LinkButton>
-        </p>
+        <details className="group text-center text-xs text-subtle" data-testid="finish-more">
+          <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-full px-3 py-1.5 hover:text-muted" data-testid="finish-more-toggle">
+            더 보기 <span className="transition group-open:rotate-180">▾</span>
+          </summary>
+          <p className="mt-1 flex flex-wrap items-center justify-center gap-x-1 gap-y-1 text-center text-sm text-muted" data-testid="finish-practice">
+            <span className="font-semibold">➕ 추가 훈련</span>
+            {drillDone && (
+              <Badge tone="ok" className="mr-1">
+                <span data-testid="drill-done-badge">실전 변형 오늘 완료</span>
+              </Badge>
+            )}
+            <LinkButton to={`/drill?dialogue=${encodeURIComponent(dialogue.id)}`} size="sm" variant="ghost" data-testid="drill-open">
+              🎯 실전 변형
+            </LinkButton>
+            ·
+            <LinkButton to={`/practice?dialogue=${dialogue.id}`} size="sm" variant="ghost" data-testid="start-practice">
+              ✍️ 실전 영작 5문제
+            </LinkButton>
+          </p>
+        </details>
       )}
     </div>
   );

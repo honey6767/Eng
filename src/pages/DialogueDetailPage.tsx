@@ -1,6 +1,6 @@
 import { Link, useParams } from 'react-router-dom';
 import { useState, type ReactNode } from 'react';
-import { contentStore, repos } from '@/repositories';
+import { contentStore, lineFix, repos } from '@/repositories';
 import { canEditLines } from '@/services/dialogue/lineEdit';
 import { LineEditor } from '@/components/dialogue/LineEditor';
 import { ChunkStar, useCollected } from '@/components/dialogue/ChunkStar';
@@ -116,6 +116,8 @@ export function DialogueDetailPage() {
                 onCancel={() => setEditing(null)}
                 onSave={async (next) => {
                   if (await contentStore.replaceDialogue(next)) {
+                    // 이 줄에서 저장한 북마크(뒤집기 카드 · 원문 예문)도 고친 내용으로
+                    await lineFix.syncBookmarks(next);
                     setEditing(null);
                     toast('고친 줄을 저장했어요 — 5단계 암기·복습에 바로 반영돼요');
                   } else toast('대화문을 찾지 못해 저장하지 못했어요');

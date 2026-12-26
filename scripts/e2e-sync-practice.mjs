@@ -168,6 +168,7 @@ try {
   await A.page.getByTestId('marked-summary').waitFor();
   check('A: 5단계에서 줄 전체 ✗ 표시', (await A.page.getByTestId('marked-summary').innerText()).includes('줄 전체'));
   await A.page.getByTestId('rate-easy').click();
+  await A.page.getByTestId('finish-more-toggle').click();
   await A.page.getByTestId('finish-practice').waitFor();
   check('A: 5단계를 마치면 ‘실전 영작 5문제’ 마무리 카드', true);
   await A.page.screenshot({ path: `${SHOTS}/sync-2-finish-card.png` });

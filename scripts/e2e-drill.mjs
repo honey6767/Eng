@@ -123,8 +123,11 @@ try {
     await page.getByTestId('rate-easy').tap();
     await page.waitForTimeout(250);
   }
+  await page.getByTestId('finish-more-toggle').waitFor({ timeout: 5000 });
+  check('추가 훈련은 ‘더 보기 ▾’ 안에 접혀 있음 (다음 단계가 헷갈리지 않게)', !(await page.getByTestId('finish-practice').isVisible()) && (await page.getByTestId('finish-more-toggle').innerText()).includes('더 보기'));
+  await page.getByTestId('finish-more-toggle').tap();
   await page.getByTestId('finish-practice').waitFor({ timeout: 5000 });
-  check('5단계 완료 → 작은 ‘➕ 추가 훈련’ 줄: 🎯 실전 변형 · ✍️ 실전 영작', (await page.getByTestId('finish-practice').innerText()).includes('추가 훈련') && (await page.getByTestId('drill-open').innerText()).includes('실전 변형') && (await page.getByTestId('start-practice').innerText()).includes('실전 영작') && (await page.getByTestId('drill-done-badge').count()) === 0);
+  check('더 보기 → 작은 ‘➕ 추가 훈련’ 줄: 🎯 실전 변형 · ✍️ 실전 영작', (await page.getByTestId('finish-practice').innerText()).includes('추가 훈련') && (await page.getByTestId('drill-open').innerText()).includes('실전 변형') && (await page.getByTestId('start-practice').innerText()).includes('실전 영작') && (await page.getByTestId('drill-done-badge').count()) === 0);
   await page.screenshot({ path: `${SHOTS}/drill-01-cta.png` });
 
   // ── 훈련 (AI) ──
@@ -168,6 +171,7 @@ try {
   await page.getByTestId('drill-stamp').waitFor({ timeout: 5000 });
   check('새로고침해도 오늘 훈련 결과·도장 그대로 (AI 다시 안 부름)', aiTasks.filter((t) => t.startsWith('drill')).length === 2);
   await page.goto(dialogueUrl);
+  await page.getByTestId('finish-more-toggle').tap();
   await page.getByTestId('drill-done-badge').waitFor({ timeout: 5000 });
   check('암기 화면 추가 훈련 줄에 ‘실전 변형 오늘 완료’', (await page.getByTestId('drill-done-badge').innerText()).includes('오늘 완료'));
 
@@ -193,6 +197,7 @@ try {
 
   // ── AI가 바쁠 때(503): 앱 기본 미션으로 ──
   await page.goto(dialogueUrl);
+  await page.getByTestId('finish-more-toggle').tap();
   await page.getByTestId('drill-open').tap();
   await page.getByTestId('drill-again').tap();
   await page.route('**/api/ai/extract', async (route) => {

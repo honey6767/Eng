@@ -213,8 +213,8 @@ try {
     () => true,
     () => false,
   );
-  const MK = ['past', 'negative', 'question', 'because', 'when'];
-  check('② 바꿔 말하기: 같은 표현 + 미션 배지 딱 1개', hasTwist && MK.includes(await page.getByTestId('speak-mission').getAttribute('data-kind')) && (await page.getByTestId('speak-mission').count()) === 1 && /과거형으로|부정문으로|의문문으로|because 붙여서|when 붙여서/.test(await page.getByTestId('speak-mission').innerText()));
+  const MK = ['because', 'but', 'so', 'when', 'mine'];
+  check('② 바꿔 말하기: 같은 표현 + 미션 배지 딱 1개', hasTwist && MK.includes(await page.getByTestId('speak-mission').getAttribute('data-kind')) && (await page.getByTestId('speak-mission').count()) === 1 && /^🎯 (because 붙여서 \(이유|but 붙여서 \(반전|so 붙여서 \(결과|when 붙여서 \(상황|내 얘기로 이어 말하기 \(한 문장 더)/.test(await page.getByTestId('speak-mission').innerText()) && !/과거형|부정문|의문문/.test(await twist.innerText()));
   check('상황극 태그·힌트 예문·긴 안내 없음', (await page.locator('[data-testid="speak-situation"], [data-testid="speak-example-toggle"]').count()) === 0 && !/오늘의 일기처럼/.test(await twist.innerText()));
   let twists = 0;
   const twistKinds = [];
