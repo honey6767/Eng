@@ -170,7 +170,7 @@ export function parseSentFeedback(text: string): SentFeedback | null {
 }
 
 /** 같은 표현·같은 문장이면 같은 작업 키 (다시 눌러도 새로 요청하지 않음) */
-export async function checkMySentence(deps: TaskDeps, item: BookmarkItem, sentence: string): Promise<{ ok: true; feedback: SentFeedback } | { ok: false; code: string; message: string }> {
+export async function checkMySentence(deps: TaskDeps, item: Pick<BookmarkItem, 'id' | 'text' | 'contextKo'>, sentence: string): Promise<{ ok: true; feedback: SentFeedback } | { ok: false; code: string; message: string }> {
   const body = buildSentCheckRequest(item, sentence);
   const key = `sc:${hashIds([item.id, normKey(body.sentence)])}`;
   const retryFailed = (await deps.store.getTask(key))?.status === 'failed';

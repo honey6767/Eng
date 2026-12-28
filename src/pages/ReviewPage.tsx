@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { syncMistakeLines } from '@/services/bookmarks';
 import { bookmarkStore, contentStore, mistakeStore, reviewItemStore } from '@/repositories';
 import { missingExamples } from '@/services/bookmarks/bookmarkCoach';
@@ -23,6 +23,16 @@ import { Icon } from '@/components/ui/Icon';
  */
 export function ReviewPage() {
   const sched = useLiveData(async () => dialogueReviewSchedule(await contentStore.readReviewInput()), []);
+  // 홈 '더 해보기 › 추가 훈련' → #extra 로 열고 그 위치로
+  const { hash } = useLocation();
+  const extraRef = useRef<HTMLDetailsElement>(null);
+  const loadedForExtra = !!sched;
+  useEffect(() => {
+    if (hash === '#extra' && loadedForExtra && extraRef.current) {
+      extraRef.current.open = true;
+      extraRef.current.scrollIntoView({ block: 'start' });
+    }
+  }, [hash, loadedForExtra]);
   const marks = useLiveData(() => bookmarkStore.list(), []);
   const notes = useLiveData(() => bookmarkStore.notes(), []);
   const items = useLiveData(() => reviewItemStore.list(), []);
@@ -89,7 +99,7 @@ export function ReviewPage() {
         </section>
       )}
 
-      <details className="group" data-testid="extra-training">
+      <details ref={extraRef} id="extra" className="group" data-testid="extra-training">
         <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl border border-line bg-surface px-4 py-3 text-sm font-bold text-muted hover:text-ink" data-testid="extra-training-toggle">
           <span className="transition-transform group-open:rotate-90">▸</span> ➕ 추가 훈련 <span className="font-semibold text-subtle">· 복습 게임 · 실전 영작</span>
         </summary>

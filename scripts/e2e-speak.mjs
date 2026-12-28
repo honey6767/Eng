@@ -125,30 +125,33 @@ try {
   page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(`console: ${m.text()}`));
   page.on('request', (r) => r.url().includes('/api/ai/') && r.method() === 'POST' && aiCalls.push(r.url()));
 
-  // ── 1. 홈 = 오늘의 코스 (샘플 데이터) ──
+  // ── 1. 홈 = 오늘의 루틴 3단계 (샘플 데이터) ──
   await page.goto(`${BASE}/`);
   await page.getByTestId('course').waitFor();
   await waitFor(async () => (await page.getByTestId('course-open').count()) === 1);
   const st0 = await course(page);
-  check('홈: 오늘의 코스 5단계 순서 = 뒤집기 → 복습 → 대화문 → 바로 말하기 → 수다', JSON.stringify(Object.keys(st0)) === JSON.stringify(['flip', 'review', 'dialogue', 'speak', 'chat']), JSON.stringify(st0));
-  const firstTodo = Object.entries(st0).find(([, v]) => v === 'todo')?.[0];
-  check('한 번에 한 단계만 크게: 아직 안 한 첫 단계가 열림 (할 것이 없는 단계는 ‘오늘 없음’)', (await page.getByTestId('course-open').count()) === 1 && (await page.getByTestId('course-open').getAttribute('data-step')) === firstTodo && st0.flip === 'none' && firstTodo === 'review', JSON.stringify(st0));
-  check('다른 단계 카드는 한꺼번에 안 보임 (복습만 · 대화문·수다 카드 없음)', (await page.getByTestId('today-review').count()) === 1 && (await page.getByTestId('today-dialogue').count()) === 0 && (await page.getByTestId('home-chat').count()) === 0);
-  check('다음 단계 미리보기 한 줄', /오늘의 대화문 → .*바로 말하기 → .*오늘의 수다/.test(await page.getByTestId('course-next-preview').innerText()));
-  check('진행 n/5', (await page.getByTestId('course-progress').innerText()) === '1/5');
+  check('홈: 한 줄기 루틴 3단계 = 오늘의 대화문 → 내 문장 만들기 → 한글 보고 영어로', JSON.stringify(Object.keys(st0)) === JSON.stringify(['dialogue', 'mine', 'recall']), JSON.stringify(st0));
+  check('아직 안 한 첫 단계(오늘의 대화문)만 크게 · 저장한 내 문장이 없으면 3단계는 ‘오늘 없음’', (await page.getByTestId('course-open').getAttribute('data-step')) === 'dialogue' && (await page.getByTestId('today-dialogue').count()) === 1 && st0.mine === 'todo' && st0.recall === 'none', JSON.stringify(st0));
+  check('다음 단계 미리보기 한 줄', /내 문장 만들기/.test(await page.getByTestId('course-next-preview').innerText()));
+  check('진행 n/3', (await page.getByTestId('course-progress').innerText()) === '0/3' || (await page.getByTestId('course-progress').innerText()) === '1/3', await page.getByTestId('course-progress').innerText());
+  check('예전 코스(뒤집기·복습·바로 말하기·수다)는 ‘더 해보기’ 안에 접혀 있음', !(await page.getByTestId('course-extra-speak').isVisible()) && (await page.getByTestId('today-review').count()) === 0 && (await page.getByTestId('home-chat').count()) === 0);
   await page.screenshot({ path: `${SHOTS}/speak-01-home-course.png` });
   // 건너뛰기 → 다음 단계 · 취소
   await page.getByTestId('course-skip').tap();
-  await waitFor(async () => (await page.getByTestId('course-open').getAttribute('data-step')) === 'dialogue');
-  check('‘오늘은 건너뛰기’ → 복습은 건너뜀 표시 · 다음 단계(오늘의 대화문)가 열림', (await page.getByTestId('course-step-review').getAttribute('data-status')) === 'skip' && (await page.getByTestId('today-dialogue').count()) === 1);
-  check('건너뛰기 표시는 이 기기에만 (courseDay)', (await meta(page, 'courseDay'))?.marks?.review === 'skip');
-  await page.getByTestId('course-step-review').tap();
+  await waitFor(async () => (await page.getByTestId('course-open').getAttribute('data-step')) === 'mine');
+  check('‘오늘은 건너뛰기’ → 대화문은 건너뜀 표시 · 다음 단계(내 문장 만들기)가 열림', (await page.getByTestId('course-step-dialogue').getAttribute('data-status')) === 'skip' && (await page.getByTestId('course-mine').count()) === 1 && (await page.getByTestId('course-mine-open').getAttribute('href')) === '/mine');
+  check('건너뛰기 표시는 이 기기에만 (courseDay)', (await meta(page, 'courseDay'))?.marks?.dialogue === 'skip');
+  await page.getByTestId('course-step-dialogue').tap();
   await page.getByTestId('course-unskip').tap();
-  await waitFor(async () => (await page.getByTestId('course-step-review').getAttribute('data-status')) === 'todo');
-  check('단계 칩을 누르면 그 단계를 열어 볼 수 있고, 건너뛰기 취소 가능', (await page.getByTestId('course-step-review').getAttribute('data-status')) === 'todo' && (await page.getByTestId('today-review').count()) === 1);
-  await page.getByTestId('course-step-speak').tap();
+  await waitFor(async () => (await page.getByTestId('course-step-dialogue').getAttribute('data-status')) === 'todo');
+  check('단계 칩을 누르면 그 단계를 열어 볼 수 있고, 건너뛰기 취소 가능', (await page.getByTestId('course-step-dialogue').getAttribute('data-status')) === 'todo' && (await page.getByTestId('today-dialogue').count()) === 1);
+  await page.getByTestId('course-more-toggle').tap();
+  const extras = ['flip', 'review', 'speak', 'chat', 'training'];
+  check('➕ 더 해보기: 1분 뒤집기 · 대화문 복습 · 바로 말하기 · 오늘의 수다 · 추가 훈련', (await Promise.all(extras.map((x) => page.getByTestId(`course-extra-${x}`).isVisible()))).every(Boolean) && (await page.getByTestId('course-extra-training').getAttribute('href')) === '/review#extra');
+  await page.getByTestId('course-extra-speak').tap();
   await page.getByTestId('course-speak').waitFor();
-  check('🎤 바로 말하기 단계: 3라운드 안내 + 시작 버튼 → /speak', /순발력/.test(await page.getByTestId('course-speak').innerText()) && (await page.getByTestId('course-speak-open').getAttribute('href')) === '/speak');
+  check('🎤 바로 말하기: 3라운드 안내 + 시작 버튼 → /speak', /순발력/.test(await page.getByTestId('course-speak').innerText()) && /because·but·so·when/.test(await page.getByTestId('course-speak').innerText()) && (await page.getByTestId('course-speak-open').getAttribute('href')) === '/speak');
+  check('더 해보기 항목을 열어도 루틴 카드는 닫힘 (한 번에 하나)', (await page.getByTestId('course-open').count()) === 0);
   await page.screenshot({ path: `${SHOTS}/speak-02-home-speak-step.png` });
 
   // ── 2. 5단계 암기 화면 → 바로 말하기 ──
@@ -260,8 +263,7 @@ try {
   check('오늘의 코스: 바로 말하기 완료', (await meta(page, 'courseDay'))?.marks?.speak === 'done');
   await page.getByTestId('speak-home').tap();
   await page.getByTestId('course').waitFor();
-  await waitFor(async () => (await course(page)).speak === 'done');
-  check('홈: 🎤 바로 말하기 ✓ 완료', (await course(page)).speak === 'done' && (await page.getByTestId('course-progress').innerText()) === '2/5');
+  check('홈으로 돌아와도 루틴은 3단계 그대로 (바로 말하기는 더 해보기 안)', Object.keys(await course(page)).join(',') === 'dialogue,mine,recall');
 
   // ── 6. 다음 날: 기한이 된 표현이 먼저 다시 나옴 ──
   const box = await meta(page, 'speakStats');

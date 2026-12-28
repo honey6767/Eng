@@ -12,6 +12,7 @@ import { useConfirm } from '@/hooks/useConfirm';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { SaveMineButton } from '@/components/mine/SaveMineButton';
 
 /**
  * 💬 AI에게 물어보기 — 대화문에서 고른 한 줄에 대해 자유롭게 질문 (예: "이렇게 말해도 돼요? 원어민도 많이 써요?")
@@ -171,9 +172,12 @@ function AnswerCard({ q }: { q: SentenceQuestion }) {
           <p className="text-[11px] font-bold text-subtle">원어민이 자주 쓰는 다른 표현</p>
           <ul className="mt-1 space-y-1">
             {q.alternatives.map((a) => (
-              <li key={a.en} className="text-sm">
-                <span className="en font-semibold">{a.en}</span> <span className="text-muted">{a.ko}</span>
-                {a.noteKo && <span className="block text-xs text-subtle">{a.noteKo}</span>}
+              <li key={a.en} className="flex items-start gap-2 text-sm" data-testid="ask-alternative">
+                <span className="min-w-0 flex-1">
+                  <span className="en font-semibold">{a.en}</span> <span className="text-muted">{a.ko}</span>
+                  {a.noteKo && <span className="block text-xs text-subtle">{a.noteKo}</span>}
+                </span>
+                <SaveMineButton en={a.en} ko={a.ko} label="+ 내 문장" className="h-8! shrink-0 px-2.5! text-xs!" testId="ask-alt-save" />
               </li>
             ))}
           </ul>

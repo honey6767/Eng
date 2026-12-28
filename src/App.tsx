@@ -29,6 +29,8 @@ import { ChatPage } from '@/pages/ChatPage';
 import { PracticePage } from '@/pages/PracticePage';
 import { DrillPage } from '@/pages/DrillPage';
 import { SpeakPage } from '@/pages/SpeakPage';
+import { MineSentencePage } from '@/pages/MineSentencePage';
+import { RecallPage } from '@/pages/RecallPage';
 import { useEffect } from 'react';
 import { prepController } from '@/services/prep';
 
@@ -86,6 +88,8 @@ export default function App() {
             <Route path="chat" element={<ChatPage />} />
             <Route path="practice" element={<PracticePage />} />
             <Route path="speak" element={<SpeakPage />} />
+            <Route path="mine" element={<MineSentencePage />} />
+            <Route path="recall" element={<RecallPage />} />
             <Route path="drill" element={<DrillPage />} />
             <Route path="settings" element={<SettingsPage />} />
             <Route path="collection" element={<CollectionPage />} />

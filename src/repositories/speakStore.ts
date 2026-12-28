@@ -9,7 +9,7 @@ import { applySpeak, type SpeakCard, type SpeakGrade, type SpeakStat } from '@/s
 export const SPEAK_STATS_KEY = 'speakStats';
 export const COURSE_DAY_KEY = 'courseDay';
 
-export type CourseStepId = 'flip' | 'review' | 'dialogue' | 'speak' | 'chat';
+export type CourseStepId = 'flip' | 'review' | 'dialogue' | 'speak' | 'chat' | 'mine' | 'recall';
 export interface CourseDay {
   date: string;
   marks: Partial<Record<CourseStepId, 'done' | 'skip'>>;

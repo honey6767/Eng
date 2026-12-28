@@ -39,6 +39,7 @@
     "e2e:edit": "node scripts/e2e-edit.mjs",
     "e2e:notebook": "node scripts/e2e-notebook.mjs",
     "e2e:speak": "node scripts/e2e-speak.mjs",
+    "e2e:routine": "node scripts/e2e-routine.mjs",
     "e2e:drag": "node scripts/e2e-drag.mjs",
     "e2e:notes": "node scripts/e2e-notes.mjs",
     "e2e:drill": "node scripts/e2e-drill.mjs"

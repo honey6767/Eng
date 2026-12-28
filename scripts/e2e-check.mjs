@@ -106,7 +106,7 @@ async function runSuite(label, contextOptions) {
   check('모은 핵심 표현 = 10', await textIs(stat(page, '모은 표현'), 10));
   check('외운 대화문 = 1', await textIs(stat(page, '외운 대화문'), 1));
   check('오늘의 대화문: 5단계 암기 화면으로 바로 가는 버튼', ((await page.getByTestId('today-memorize').getAttribute('href')) ?? '').endsWith('/memorize'));
-  await page.getByTestId('course-step-review').click();
+  await (async () => { if (!(await page.getByTestId('course-extra-review').isVisible())) await page.getByTestId('course-more-toggle').click(); await page.getByTestId('course-extra-review').click(); })();
   check('오늘의 복습: 대화문 단위 안내', await visible(page.getByTestId('today-review').getByText('오늘의 복습')));
   await checkOverflow('대시보드');
   await page.screenshot({ path: `${SHOTS}/${label}-01-dashboard.png`, fullPage: true });

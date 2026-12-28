@@ -210,7 +210,7 @@ async function main() {
     await page.getByTestId('course-step-dialogue').tap();
     await page.getByTestId('today-dialogue').waitFor();
     check('홈: 아직 외우지 않은 대화문(Day 20)은 복습 대상 아님 · 오늘의 대화문으로', !(dueTexts.join(' ').includes('Day 20')) && /Day 20/.test(await page.getByTestId('today-dialogue').innerText()));
-    await page.getByTestId('course-step-review').tap();
+    await (async () => { if (!(await page.getByTestId('course-extra-review').isVisible())) await page.getByTestId('course-more-toggle').click(); await page.getByTestId('course-extra-review').click(); })();
     await page.getByTestId('today-review').waitFor();
     await page.getByTestId('review-due').nth(1).click();
     await page.waitForURL(/\/dialogues\/d7\/memorize$/);

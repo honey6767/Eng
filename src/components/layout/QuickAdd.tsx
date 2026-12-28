@@ -53,7 +53,9 @@ function QuickAddDialog({ onClose }: { onClose: () => void }) {
         ? `이미 내 청크에 있어요 (${r.text}) — 따로 저장하지 않았어요.`
         : r.reason === 'in_bookmarks'
           ? `이미 북마크에 있어요 (${r.text}) — 따로 저장하지 않았어요.`
-          : r.reason === 'too_long'
+          : r.reason === 'multi'
+            ? '한 카드에는 한 문장만 저장해요 — 문장을 나눠서 하나씩 저장해 주세요.'
+            : r.reason === 'too_long'
             ? `영어는 ${MY_CHUNK_MAX}자까지 저장할 수 있어요.`
             : '영어 표현을 적어 주세요.',
     );

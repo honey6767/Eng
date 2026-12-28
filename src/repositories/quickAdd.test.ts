@@ -24,3 +24,14 @@ describe('＋ 빠른 표현 추가', () => {
     expect(list.map((c) => [c.en, c.ko])).toEqual([["I'm running a bit behind.", '좀 늦어지고 있어']]);
   });
 });
+
+describe('1카드 = 1문장', () => {
+  it('두 문장 이상은 저장하지 않음 · 말줄임표 한 문장은 저장', async () => {
+    const { quickAdd } = await import('./quickAdd');
+    const saved: string[] = [];
+    const deps = { pool: { listChunks: async () => [], addChunk: async (en: string, ko: string) => (saved.push(en), { ok: true as const, chunk: { id: 'mc', en, ko, removedAt: null, createdAt: '', updatedAt: '' }, revived: false }) }, bookmarks: async () => [] };
+    expect(await quickAdd(deps, 'No way. Tell me more.', '말도 안 돼. 더 얘기해 봐.')).toEqual({ ok: false, reason: 'multi' });
+    expect((await quickAdd(deps, 'Well... I guess so.', '음… 그런 것 같아.')).ok).toBe(true);
+    expect(saved).toEqual(['Well... I guess so.']);
+  });
+});

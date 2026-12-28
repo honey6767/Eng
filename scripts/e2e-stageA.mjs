@@ -123,7 +123,7 @@ async function suite(label, device, isPortrait) {
   check('홈: 이어서 할 단계 표시', /2단계.*3단계/.test((await page.getByTestId('today-step').textContent()) ?? ''));
   check('홈: 예상 소요 시간', await visible(today.getByText(/약 \d+분/)));
   check('홈: 작은 목표 (실패 표현 없음)', await visible(page.getByTestId('small-goal')));
-  await page.getByTestId('course-step-review').click();
+  await (async () => { if (!(await page.getByTestId('course-extra-review').isVisible())) await page.getByTestId('course-more-toggle').click(); await page.getByTestId('course-extra-review').click(); })();
   const reviewCard = page.getByTestId('today-review');
   await reviewCard.waitFor();
   check('홈: 오늘의 복습 — 대화문 단위(오늘 복습할 Day 또는 다음 복습일 안내)', (await visible(reviewCard.getByText('오늘의 복습'))) && (await reviewCard.locator('[data-testid="review-sentence"], [data-testid="review-next-date"], [data-testid="review-empty"]').count()) === 1);

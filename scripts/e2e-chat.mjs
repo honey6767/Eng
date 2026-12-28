@@ -76,9 +76,11 @@ try {
 
   // ── 홈 ──
   await page.goto(`${BASE}/`);
-  await page.getByTestId('course-step-chat').tap();
+  await page.getByTestId('course').waitFor();
+  await page.getByTestId('course-more-toggle').tap();
+  await page.getByTestId('course-extra-chat').tap();
   await page.getByTestId('home-chat').waitFor();
-  check('홈 오늘의 코스 5번째: 💬 오늘의 수다 → 대화문 만들기', (await page.getByTestId('course-open').getAttribute('data-step')) === 'chat' && (await page.getByTestId('home-chat').innerText()).includes('오늘의 수다 → 대화문 만들기'));
+  check('홈 › ➕ 더 해보기 › 💬 오늘의 수다 → 대화문 만들기', (await page.getByTestId('course-extra-open').getAttribute('data-step')) === 'chat' && (await page.getByTestId('home-chat').innerText()).includes('오늘의 수다 → 대화문 만들기'));
   await page.screenshot({ path: `${SHOTS}/chat-01-home.png` });
   await page.getByTestId('home-chat-open').tap();
   await page.getByTestId('chat-topics').waitFor();
@@ -159,7 +161,7 @@ try {
   check('저장한 뒤 수다 화면: 새 주제 고르기 · 오늘 만든 대화문 1개 · 한 주제 ✓', (await page.getByTestId('chat-saved-today').innerText()).includes('1개') && (await page.getByText('✓ 오늘 함').count()) === 1);
   await page.goto(`${BASE}/?step=chat`);
   await page.getByTestId('home-chat-done').waitFor();
-  check('홈 오늘의 코스: 수다 대화문을 저장하면 ‘오늘의 수다’ 완료', (await page.getByTestId('course-step-chat').getAttribute('data-status')) === 'done');
+  check('홈 더 해보기 › 오늘의 수다: 수다 대화문을 저장하면 ✓ 표시', (await page.getByTestId('course-extra-open').getAttribute('data-step')) === 'chat' && (await page.getByTestId('home-chat-done').count()) === 1);
   check('홈: ✓ 오늘 대화문 1개', (await page.getByTestId('home-chat-done').innerText()).includes('1개') && (await page.getByTestId('home-chat-open').innerText()).includes('한 번 더'));
 
   // ── 복습 탭: 추가 훈련 접힘 ──

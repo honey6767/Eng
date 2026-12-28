@@ -487,7 +487,9 @@ export type StudyActivity =
   /** 실전 영작 (대화문 마무리·보관함 복습) */
   | 'composition'
   /** 🎤 바로 말하기 */
-  | 'speaking';
+  | 'speaking'
+  /** 🗣 한글 보고 영어로 뱉기 (내 문장 누적 복습) */
+  | 'recall';
 
 export interface StudyLog {
   id: string;

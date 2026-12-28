@@ -1,3 +1,4 @@
+import { isRecallKey } from '@/services/recall/recall';
 import { mistakeStore, practiceSources, repos, speakStore } from '@/repositories';
 import { qaStore } from '@/services/qa';
 import { usefulModelOf, type UsefulModel } from '@/services/phrases/usefulPhrases';
@@ -35,7 +36,9 @@ export async function loadSpeakSession(dialogueId?: string | null, now = new Dat
       .slice(0, SPEAK_RECENT_DIALOGUES)
       .map((p) => p.dialogueId);
   }
-  const [mistakes, stats, src] = await Promise.all([mistakeStore.list(), speakStore.stats(), practiceSources(ids)]);
+  const [mistakes, allStats, src] = await Promise.all([mistakeStore.list(), speakStore.stats(), practiceSources(ids)]);
+  // 🗣 내 문장 복습 기록(rv|)은 바로 말하기와 따로
+  const stats = Object.fromEntries(Object.entries(allStats).filter(([k]) => !isRecallKey(k)));
   const useful = new Map<string, UsefulModel>();
   for (const d of src.dialogues) useful.set(d.id, usefulModelOf(d, (await qaStore.getPhraseSet(d.id).catch(() => undefined))?.phrases ?? null));
   const ctx = { ...src, useful };

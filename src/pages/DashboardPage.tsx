@@ -4,6 +4,7 @@ import { bookmarkStore, chatStore, contentStore, poolStore, repos, speakStore } 
 import type { CourseStepId } from '@/repositories/speakStore';
 import { buildFlipCards } from '@/services/notebook/notebook';
 import { isSpeakDue } from '@/services/speak/speak';
+import { dueRecall, isRecallKey, RECALL_ROUND } from '@/services/recall/recall';
 import { normKey } from '@/repositories/mistakeStore';
 import { dialogueReviewSchedule, reviewDateLabel, todaySentence } from '@/services/dialogueReview';
 import { useLiveData } from '@/hooks/useLiveData';
@@ -226,15 +227,24 @@ function TodayDialogueCard({ stats }: { stats: DashboardStats }) {
 }
 
 // ─────────────────────────────────────────────
-// 오늘의 코스 — 코스 요리처럼 한 번에 한 단계만 크게
+// 오늘의 루틴 — 한 줄기 3단계 (대화문 → 내 문장 → 한글 보고 영어로)
+// 예전 코스(1분 뒤집기 · 대화문 복습 · 바로 말하기 · 오늘의 수다)는 아래 '더 해보기'에 접어 둔다
 // ─────────────────────────────────────────────
 
-const COURSE: { id: CourseStepId; icon: string; label: string; why: string }[] = [
-  { id: 'flip', icon: '🃏', label: '1분 뒤집기', why: '어제까지 모은 표현을 한국어만 보고 영어로 떠올려 몸을 풀어요.' },
-  { id: 'review', icon: '🔁', label: '오늘의 복습', why: '잊을 때쯤(1·3·7·14·30일) 돌아온 대화문을 다시 꺼내요. 쌓일수록 오래 남아요.' },
-  { id: 'dialogue', icon: '📖', label: '오늘의 대화문', why: '새 대화문을 5단계로 머리에 넣어요.' },
-  { id: 'speak', icon: '🎤', label: '바로 말하기', why: '넣은 표현을 입 밖으로 — 순발력 → 바꿔 말하기 → 내 얘기로 대답.' },
-  { id: 'chat', icon: '💬', label: '오늘의 수다', why: '오늘 표현을 써서 AI 친구와 실제로 주고받아요.' },
+type RoutineId = Extract<CourseStepId, 'dialogue' | 'mine' | 'recall'>;
+type ExtraId = Extract<CourseStepId, 'flip' | 'review' | 'speak' | 'chat'>;
+
+const ROUTINE: { id: RoutineId; icon: string; label: string; why: string }[] = [
+  { id: 'dialogue', icon: '📖', label: '오늘의 대화문', why: '대화문 하나를 5단계로 가볍게 외워요.' },
+  { id: 'mine', icon: '✍️', label: '내 문장 만들기', why: '방금 외운 표현 1~2개로 내 얘기를 만들고 AI 교정을 받아 저장해요.' },
+  { id: 'recall', icon: '🗣', label: '한글 보고 영어로', why: '저장한 내 문장을 한국어만 보고 영어로 — 한 판 5문장, 1·3·7·14·30일 간격.' },
+];
+
+const EXTRAS: { id: ExtraId; icon: string; label: string }[] = [
+  { id: 'flip', icon: '🃏', label: '1분 뒤집기' },
+  { id: 'review', icon: '🔁', label: '대화문 복습' },
+  { id: 'speak', icon: '🎤', label: '바로 말하기' },
+  { id: 'chat', icon: '💬', label: '오늘의 수다' },
 ];
 
 /** done: 끝냄 · skip: 건너뜀 · none: 오늘 할 것이 없음 · todo: 아직 */
@@ -243,28 +253,28 @@ type StepStatus = 'done' | 'skip' | 'none' | 'todo';
 function useCourseStatus(stats: DashboardStats) {
   const today = toDateKey(new Date());
   return useLiveData(async () => {
-    const [course, review, logs, chats, mine, bookmarks, expressions, speak, progress] = await Promise.all([
+    const [course, review, logs, mine, bookmarks, expressions, speak] = await Promise.all([
       speakStore.course(today),
       contentStore.readReviewInput().then((i) => dialogueReviewSchedule(i)),
       repos.studyLogs.listSince(today),
-      chatStore.list(),
       poolStore.listChunks(),
       bookmarkStore.list(),
       repos.expressions.list(),
       speakStore.stats(),
-      repos.dialogueProgress.list(),
     ]);
     const flipCards = buildFlipCards({ mine, bookmarks, favorites: expressions }).cards.length;
-    const auto: Record<CourseStepId, StepStatus> = {
-      flip: flipCards ? 'todo' : 'none',
-      review: review.due.length ? 'todo' : logs.some((l) => l.date === today && l.isReview && l.activity === 'dialogue_step') ? 'done' : 'none',
-      dialogue: logs.some((l) => l.date === today && l.activity === 'dialogue_step' && !l.isReview) ? 'done' : stats.continueDialogue ? 'todo' : 'none',
-      speak: progress.some((p) => p.highestCompletedStep >= 1) || logs.some((l) => l.activity === 'dialogue_step') ? 'todo' : 'none',
-      chat: chats.some((c) => c.date === today && c.savedDialogueId) ? 'done' : 'todo',
+    const recallDue = dueRecall(mine, speak).length;
+    const savedToday = mine.filter((c) => toDateKey(new Date(c.createdAt)) === today).length;
+    const todayLogs = logs.filter((l) => l.date === today);
+    const auto: Record<RoutineId, StepStatus> = {
+      dialogue: todayLogs.some((l) => l.activity === 'dialogue_step' && !l.isReview) ? 'done' : stats.continueDialogue ? 'todo' : 'none',
+      mine: savedToday > 0 ? 'done' : 'todo',
+      recall: todayLogs.some((l) => l.activity === 'recall') ? 'done' : recallDue ? 'todo' : 'none',
     };
-    const status = Object.fromEntries(COURSE.map((c) => [c.id, course.marks[c.id] ?? auto[c.id]])) as Record<CourseStepId, StepStatus>;
-    const speakDue = Object.values(speak).filter((x) => isSpeakDue(x)).length;
-    return { status, flipCards, speakDue, dueReviews: review.due.length };
+    const status = Object.fromEntries(ROUTINE.map((c) => [c.id, course.marks[c.id] ?? auto[c.id]])) as Record<RoutineId, StepStatus>;
+    const speakDue = Object.entries(speak).filter(([k, x]) => !isRecallKey(k) && isSpeakDue(x)).length;
+    const speakReady = (await repos.dialogueProgress.list()).some((p) => p.highestCompletedStep >= 1);
+    return { status, flipCards, speakDue, speakReady, dueReviews: review.due.length, recallDue, savedToday, totalMine: mine.length };
   }, [today, stats.continueDialogue?.dialogue.id]);
 }
 
@@ -284,26 +294,27 @@ function Course({ stats }: { stats: DashboardStats }) {
       },
       { replace: true },
     );
-  const current = COURSE.find((c) => status[c.id] === 'todo')?.id ?? null;
+  const current = ROUTINE.find((c) => status[c.id] === 'todo')?.id ?? null;
   const asked = params.get('step') as CourseStepId | null;
-  const shown = asked && COURSE.some((c) => c.id === asked) ? asked : current;
-  const finished = COURSE.filter((c) => status[c.id] !== 'todo').length;
-  const step = COURSE.find((c) => c.id === shown);
-  const idx = step ? COURSE.indexOf(step) : -1;
-  const after = COURSE.slice(idx + 1).filter((c) => status[c.id] === 'todo');
+  const extra = EXTRAS.find((c) => c.id === asked)?.id ?? null;
+  const shown = asked && ROUTINE.some((c) => c.id === asked) ? (asked as RoutineId) : extra ? null : current;
+  const finished = ROUTINE.filter((c) => status[c.id] !== 'todo').length;
+  const step = ROUTINE.find((c) => c.id === shown);
+  const idx = step ? ROUTINE.indexOf(step) : -1;
+  const after = ROUTINE.slice(idx + 1).filter((c) => status[c.id] === 'todo');
 
   return (
-    <section className="space-y-4" aria-label="오늘의 코스" data-testid="course">
+    <section className="space-y-4" aria-label="오늘의 루틴" data-testid="course">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-extrabold">
-          오늘의 코스 <span className="num text-brand" data-testid="course-progress">{finished}/{COURSE.length}</span>
+          오늘의 루틴 <span className="num text-brand" data-testid="course-progress">{finished}/{ROUTINE.length}</span>
         </h2>
         <p className="text-sm text-muted" data-testid="small-goal">
           {stats.todayCount > 0 ? `오늘 ${stats.todayCount}번 학습했어요 · 더 해도, 쉬어도 좋아요` : '한 단계만 해도 충분해요'}
         </p>
       </div>
-      <ol className="grid grid-cols-5 gap-1.5" aria-label="코스 단계">
-        {COURSE.map((c, i) => {
+      <ol className="grid grid-cols-3 gap-2" aria-label="루틴 단계">
+        {ROUTINE.map((c, i) => {
           const st = status[c.id];
           const on = c.id === shown;
           return (
@@ -311,19 +322,18 @@ function Course({ stats }: { stats: DashboardStats }) {
               <button
                 type="button"
                 onClick={() => open(c.id === current && !asked ? null : c.id)}
-                className={`flex h-full w-full flex-col items-center gap-0.5 rounded-2xl border px-1 py-2 text-center transition ${
+                className={`flex h-full w-full flex-col items-center gap-0.5 rounded-2xl border px-1 py-2.5 text-center transition ${
                   on ? 'border-brand bg-brand text-white shadow-[0_3px_0_var(--color-brand-strong)]' : st === 'done' ? 'border-ok/30 bg-ok-soft text-ok' : st === 'todo' ? 'border-line bg-surface text-ink' : 'border-line bg-canvas text-subtle'
                 }`}
                 aria-current={on ? 'step' : undefined}
                 data-testid={`course-step-${c.id}`}
                 data-status={st}
               >
-                <span className="text-lg" aria-hidden>
+                <span className="text-xl" aria-hidden>
                   {st === 'done' && !on ? '✓' : c.icon}
                 </span>
-                <span className="text-[11px] leading-tight font-bold sm:text-xs">
-                  <span className="hidden sm:inline">{i + 1}. </span>
-                  {c.label}
+                <span className="text-xs leading-tight font-bold sm:text-sm">
+                  {i + 1}. {c.label}
                 </span>
                 {!on && st !== 'todo' && <span className="text-[10px]">{st === 'done' ? '완료' : st === 'skip' ? '건너뜀' : '오늘 없음'}</span>}
               </button>
@@ -337,18 +347,16 @@ function Course({ stats }: { stats: DashboardStats }) {
           <div className="flex flex-wrap items-center gap-2">
             <p className="min-w-0 flex-1 text-sm text-muted">
               <b className="text-ink">
-                {idx + 1}코스 · {step.icon} {step.label}
+                {idx + 1}단계 · {step.icon} {step.label}
               </b>{' '}
               — {step.why}
             </p>
             {status[step.id] === 'done' && <Badge tone="ok">오늘 완료</Badge>}
             {status[step.id] === 'none' && <Badge>오늘 할 것 없음</Badge>}
           </div>
-          {step.id === 'flip' && <FlipStep cards={data.flipCards} />}
-          {step.id === 'review' && <TodayReviewCard />}
           {step.id === 'dialogue' && <TodayDialogueCard stats={stats} />}
-          {step.id === 'speak' && <SpeakStep due={data.speakDue} ready={status.speak !== 'none'} />}
-          {step.id === 'chat' && <TodayChatCard />}
+          {step.id === 'mine' && <MineStep savedToday={data.savedToday} />}
+          {step.id === 'recall' && <RecallStep due={data.recallDue} total={data.totalMine} savedToday={data.savedToday} />}
           <div className="flex flex-wrap items-center gap-2 text-sm">
             {after.length > 0 && (
               <span className="text-muted" data-testid="course-next-preview">
@@ -368,7 +376,7 @@ function Course({ stats }: { stats: DashboardStats }) {
                 )}
                 {current && current !== step.id && (
                   <button type="button" className="rounded-full bg-brand-soft px-3 py-1.5 font-bold text-brand" onClick={() => open(null)} data-testid="course-go-current">
-                    지금 할 코스로 ›
+                    지금 할 단계로 ›
                   </button>
                 )}
               </span>
@@ -376,15 +384,96 @@ function Course({ stats }: { stats: DashboardStats }) {
           </div>
         </div>
       ) : (
-        <Card className="flex flex-col items-center gap-2 p-8 text-center" data-testid="course-complete">
-          <p className="text-4xl" aria-hidden>
-            🎉
-          </p>
-          <p className="text-xl font-extrabold">오늘 코스 완주!</p>
-          <p className="text-sm text-muted">더 하고 싶으면 위 단계를 눌러 다시 열 수 있어요. 내일 또 만나요.</p>
-        </Card>
+        !extra && (
+          <Card className="flex flex-col items-center gap-2 p-8 text-center" data-testid="course-complete">
+            <p className="text-4xl" aria-hidden>
+              🎉
+            </p>
+            <p className="text-xl font-extrabold">오늘 루틴 완주!</p>
+            <p className="text-sm text-muted">더 하고 싶으면 위 단계를 다시 열거나, 아래 ‘더 해보기’를 골라요. 내일 또 만나요.</p>
+          </Card>
+        )
       )}
+
+      <details className="group rounded-2xl border border-line bg-surface" open={!!extra} data-testid="course-more">
+        <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-sm font-bold text-muted hover:text-ink" data-testid="course-more-toggle">
+          ➕ 더 해보기 <span className="font-normal text-subtle">1분 뒤집기 · 대화문 복습 · 바로 말하기 · 오늘의 수다 · 추가 훈련</span>
+          <span className="ml-auto transition group-open:rotate-180" aria-hidden>
+            ▾
+          </span>
+        </summary>
+        <div className="space-y-3 border-t border-line px-4 py-3">
+          <div className="flex flex-wrap gap-1.5">
+            {EXTRAS.map((c) => {
+              const badge = c.id === 'review' ? data.dueReviews : c.id === 'speak' ? data.speakDue : c.id === 'flip' ? data.flipCards : 0;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => open(extra === c.id ? null : c.id)}
+                  className={`rounded-full border px-3 py-1.5 text-sm font-semibold transition ${extra === c.id ? 'border-brand bg-brand-soft text-brand-strong' : 'border-line bg-surface text-muted hover:border-brand hover:text-ink'}`}
+                  aria-pressed={extra === c.id}
+                  data-testid={`course-extra-${c.id}`}
+                >
+                  {c.icon} {c.label}
+                  {badge > 0 && <span className="num ml-1 text-xs text-brand">{badge}</span>}
+                </button>
+              );
+            })}
+            <Link to="/review#extra" className="rounded-full border border-line px-3 py-1.5 text-sm font-semibold text-muted hover:border-brand hover:text-ink" data-testid="course-extra-training">
+              🎯 추가 훈련 ›
+            </Link>
+          </div>
+          {extra && (
+            <div data-testid="course-extra-open" data-step={extra}>
+              {extra === 'flip' && <FlipStep cards={data.flipCards} />}
+              {extra === 'review' && <TodayReviewCard />}
+              {extra === 'speak' && <SpeakStep due={data.speakDue} ready={data.speakReady} />}
+              {extra === 'chat' && <TodayChatCard />}
+            </div>
+          )}
+        </div>
+      </details>
     </section>
+  );
+}
+
+function MineStep({ savedToday }: { savedToday: number }) {
+  return (
+    <Card className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center" data-testid="course-mine">
+      <div className="min-w-0 flex-1">
+        <p className="text-xl font-extrabold">✍️ 내 문장 만들기 & AI 교정</p>
+        <p className="mt-1 text-sm text-muted">
+          방금 외운 표현 1~2개로 내 얘기를 한 문장 → AI가 자연스럽게 고쳐 주면 <b>영어 + 한국어 뜻</b>을 한 번에 저장해요. 몇 개든 괜찮아요.
+          {savedToday > 0 && <b className="text-ok"> 오늘 {savedToday}문장 저장했어요.</b>}
+        </p>
+      </div>
+      <LinkButton to="/mine" size="lg" data-testid="course-mine-open">
+        만들기 ›
+      </LinkButton>
+    </Card>
+  );
+}
+
+function RecallStep({ due, total, savedToday }: { due: number; total: number; savedToday: number }) {
+  return (
+    <Card className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center" data-testid="course-recall">
+      <div className="min-w-0 flex-1">
+        <p className="text-xl font-extrabold">🗣 한글 보고 영어로 뱉기</p>
+        <p className="mt-1 text-sm text-muted">
+          {due > 0
+            ? `오늘 꺼낼 내 문장 ${due}개 · 한 판에 ${Math.min(due, RECALL_ROUND)}문장. 막히면 💡 힌트, 다 말하면 ‘바로 나왔어요 / 좀 헷갈렸어요’만 눌러요.`
+            : total > 0
+              ? `오늘 꺼낼 내 문장은 없어요.${savedToday ? ` 오늘 저장한 ${savedToday}문장은 내일부터 나와요.` : ''}`
+              : '아직 저장한 내 문장이 없어요. ✍️ 내 문장 만들기로 저장하면 다음 날부터 나와요.'}
+        </p>
+      </div>
+      {due > 0 && (
+        <LinkButton to="/recall" size="lg" data-testid="course-recall-open">
+          오늘의 미션 {Math.min(due, RECALL_ROUND)}문장 ›
+        </LinkButton>
+      )}
+    </Card>
   );
 }
 
@@ -418,7 +507,7 @@ function SpeakStep({ due, ready }: { due: number; ready: boolean }) {
         </li>
         <li className="rounded-2xl bg-canvas px-3 py-2.5">
           <b>② 바꿔 말하기</b>
-          <span className="block text-muted">과거형·의문문·because·부정문</span>
+          <span className="block text-muted">because·but·so·when 붙이기</span>
         </li>
         <li className="rounded-2xl bg-canvas px-3 py-2.5">
           <b>③ 내 얘기로 대답</b>
