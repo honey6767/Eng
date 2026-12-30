@@ -41,3 +41,51 @@ describe('연습 모드 예문', () => {
     expect(parseKoPractice('{')).toEqual([]);
   });
 });
+
+describe('연습 모드 준비 예문 (AI 0회)', () => {
+  it('데이터: 청크마다 예문 3개 · 한 항목 = 한 문장 · 한국어·영어 모두 있음 · 청크 이름 중복 없음', async () => {
+    const { CHUNK_PRACTICE } = await import('@/data/chunkPractice');
+    const { splitSentences } = await import('@/services/notebook/notebook');
+    expect(CHUNK_PRACTICE.length).toBeGreaterThanOrEqual(40);
+    const names = new Set<string>();
+    for (const e of CHUNK_PRACTICE) {
+      expect(e.items, e.chunk).toHaveLength(3);
+      expect(names.has(e.chunk.toLowerCase()), e.chunk).toBe(false);
+      names.add(e.chunk.toLowerCase());
+      for (const it of e.items) {
+        expect(it.ko.trim() && it.en.trim(), e.chunk).toBeTruthy();
+        expect(it.en.length, it.en).toBeLessThanOrEqual(120);
+        expect(splitSentences(it.en), it.en).toHaveLength(1);
+      }
+    }
+  });
+  it('맞추기: 같은 형태 · 활용형·자리표시 · 품는 형태 · 엉뚱한 말은 없음', async () => {
+    const { findPrepared } = await import('./prepared');
+    expect(findPrepared('grab a bite')?.chunk).toBe('grab a bite');
+    expect(findPrepared('Grab a bite to eat')?.chunk).toBe('grab a bite');
+    expect(findPrepared('slipped my mind')?.chunk).toBe('slip my mind');
+    expect(findPrepared('figure something out')?.chunk).toBe('figure out');
+    expect(findPrepared('At the end of the day,')?.chunk).toBe('at the end of the day');
+    expect(findPrepared('I’m down for')?.chunk).toBe("I'm down for");
+    expect(findPrepared('photosynthesis')).toBeNull();
+    expect(findPrepared('')).toBeNull();
+  });
+  it('고른 청크 → 준비 예문(두 개면 번갈아) · 없으면 저장된 예문 · 둘 다 없으면 오늘의 일반 예문', async () => {
+    const { preparedPractice, dailyGeneral } = await import('./prepared');
+    const one = preparedPractice([{ en: 'grab a bite' }], '2026-12-30');
+    expect(one.general).toBe(false);
+    expect(one.items).toHaveLength(3);
+    expect(one.items.every((x) => x.chunk === 'grab a bite')).toBe(true);
+    const two = preparedPractice([{ en: 'grab a bite' }, { en: 'running behind' }], '2026-12-30');
+    expect(two.items.slice(0, 3).map((x) => x.chunk)).toEqual(['grab a bite', 'running behind', 'grab a bite']);
+    expect(two.items).toHaveLength(6);
+    const stored = preparedPractice([{ en: 'zonk out', stored: [{ en: 'I zonked out on the couch.', ko: '소파에서 곯아떨어졌어.' }] }], '2026-12-30');
+    expect(stored).toMatchObject({ general: false, missing: [], items: [{ en: 'I zonked out on the couch.', chunk: 'zonk out' }] });
+    const none = preparedPractice([{ en: 'zonk out' }], '2026-12-30');
+    expect(none).toMatchObject({ general: true, missing: ['zonk out'] });
+    expect(none.items).toHaveLength(3);
+    expect(preparedPractice([], '2026-12-30').items).toEqual(dailyGeneral('2026-12-30'));
+    expect(new Set(dailyGeneral('2026-12-30').map((x) => x.chunk)).size).toBe(3);
+    expect(dailyGeneral('2026-12-30')).toEqual(dailyGeneral('2026-12-30'));
+  });
+});

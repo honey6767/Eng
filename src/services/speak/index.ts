@@ -86,7 +86,8 @@ export async function finishSpeak(cardCount: number, dialogueId: string | null, 
 
 export interface TodayChunks {
   dialogueTitle: string | null;
-  chunks: { chunk: string; ko: string }[];
+  /** examples: 이 청크에 이미 저장된 예문 (대화문 분석 때 받은 것 — 연습 모드에서 준비 예문이 없을 때 씀) */
+  chunks: { chunk: string; ko: string; examples?: { en: string; ko: string }[] }[];
 }
 
 /**
@@ -108,5 +109,11 @@ export async function loadTodayChunks(max = 2, now = new Date()): Promise<TodayC
     .filter((c) => c.dialogueId === id && !c.whole && !seen.has(c.key) && seen.add(c.key))
     .slice(0, max)
     .map((c) => ({ chunk: c.chunk, ko: c.chunkKo }));
-  return { dialogueTitle: s.titles[0] ?? null, chunks };
+  const usages = (await repos.dialogues.get(id).catch(() => undefined))?.chunkUsages ?? [];
+  const low = (x: string) => x.trim().toLowerCase();
+  const withEx = chunks.map((c) => {
+    const examples = usages.filter((u) => [u.text, u.usedAs].some((t) => t && low(t) === low(c.chunk)) && u.example?.en?.trim() && u.example?.ko?.trim()).map((u) => ({ en: u.example.en.trim(), ko: u.example.ko.trim() }));
+    return examples.length ? { ...c, examples } : c;
+  });
+  return { dialogueTitle: s.titles[0] ?? null, chunks: withEx };
 }

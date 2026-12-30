@@ -15,13 +15,15 @@ import { Loading } from '@/components/ui/Loading';
 import { SaveMineButton } from '@/components/mine/SaveMineButton';
 import { AskPanel } from '@/components/questions/AskPanel';
 import { drawKoPractice, loadPracticeSet, type PracticeSet } from '@/services/quickRecord';
+import { PREPARED_PAGE, preparedPractice } from '@/services/quickRecord/prepared';
 
 const PICK_MAX = 2;
 const field = 'w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-[16px] focus:border-brand focus:outline-none';
 
 /**
  * ✍️ 내 문장 만들기 — 두 가지 모드
- * - 🎯 연습 모드(기본): 오늘 표현(선택 0~2개)으로 AI가 한국어 예문 3개(1회) → 영어로 떠올려 보고 정답 확인 → 살짝 고쳐 `+ 내 문장`
+ * - 🎯 연습 모드(기본): 오늘 표현(선택 0~2개)의 준비된 예문이 바로(AI 0회) → 영어로 떠올려 보고 정답 확인 → 살짝 고쳐 `+ 내 문장`.
+ *   더 하고 싶을 때만 AI 예문 3개(1회)
  * - ✍️ 직접 모드: 하고 싶은 말(한국어) → 영어로 써 보기 → AI 교정(1회) → 원클릭 저장
  * 저장한 문장은 모두 내 문장(누적 복습함) → 내일부터 홈 3단계 복습. 한국어 메모 모으기는 상단 ＋ 빠른 기록에서.
  */
@@ -129,7 +131,7 @@ export function MineSentencePage() {
         </div>
 
         {mode === 'practice' ? (
-          <PracticePanel chunks={today.chunks.filter((c) => picked.includes(c.chunk)).map((c) => ({ en: c.chunk, ko: c.ko ?? '' }))} context={today.dialogueTitle ?? ''} />
+          <PracticePanel chunks={today.chunks.filter((c) => picked.includes(c.chunk)).map((c) => ({ en: c.chunk, ko: c.ko ?? '', stored: c.examples }))} context={today.dialogueTitle ?? ''} />
         ) : (
         <>
         <label className="block space-y-1">
@@ -209,8 +211,15 @@ export function MineSentencePage() {
   );
 }
 
-/** 🎯 연습 모드 — AI 한국어 예문 3개(1회) → 영어로 떠올려 보기 → 정답 확인 → 살짝 고쳐 `+ 내 문장` */
-function PracticePanel({ chunks, context }: { chunks: { en: string; ko: string }[]; context: string }) {
+/**
+ * 🎯 연습 모드 — 들어오자마자 미리 준비한 예문(AI 0회) → 영어로 떠올려 보기 → 정답 확인 → 살짝 고쳐 `+ 내 문장`
+ * 준비 예문을 다 보고 더 하고 싶을 때만 `🔄 다른 예문 3개 (AI 1회)` — AI가 실패해도 준비 예문은 그대로 남는다.
+ */
+function PracticePanel({ chunks, context }: { chunks: { en: string; ko: string; stored?: { en: string; ko: string }[] }[]; context: string }) {
+  const prepared = preparedPractice(chunks, toDateKey(new Date()));
+  const sig = chunks.map((c) => c.en).join('|');
+  const [shown, setShown] = useState({ sig, n: PREPARED_PAGE });
+  const n = shown.sig === sig ? shown.n : PREPARED_PAGE;
   const [set, setSet] = useState<PracticeSet | null>(() => loadPracticeSet());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -226,32 +235,49 @@ function PracticePanel({ chunks, context }: { chunks: { en: string; ko: string }
     if (r.ok) setSet(r.set);
     else setError(r.message);
   };
+  const rest = prepared.items.length - n;
   return (
     <div className="space-y-3" data-testid="practice">
-      {!set ? (
-        <div className="space-y-2">
-          <p className="text-sm text-muted">{chunks.length ? `고른 표현(${chunks.map((c) => c.en).join(' · ')})으로` : '일상에서 자주 쓰는 표현으로'} 실제로 쓸 만한 한국어 문장 3개를 받아요. 보고 영어로 먼저 말해 본 뒤 정답을 확인해요.</p>
-          <Button size="lg" className="w-full" onClick={() => void draw(1)} disabled={busy} data-testid="practice-draw">
-            {busy ? 'AI가 예문을 만드는 중…' : '✨ 한국어 예문 3개 뽑기 (AI 1회)'}
-          </Button>
-        </div>
-      ) : (
-        <>
+      <p className="text-sm text-muted" data-testid="practice-note">
+        {prepared.general
+          ? chunks.length
+            ? `고른 표현(${prepared.missing.join(' · ')})은 준비된 예문이 아직 없어서, 오늘의 일상 회화 예문을 보여 드려요.`
+            : '오늘의 일상 회화 예문이에요.'
+          : `준비된 예문${prepared.missing.length ? ` (${prepared.missing.join(' · ')}은 준비 예문 없음)` : ''}`}{' '}
+        한국어를 보고 영어로 먼저 말해 본 뒤 정답을 확인해요. <span className="font-semibold text-ok">AI 0회</span>
+      </p>
+      <ul className="space-y-3" data-testid="practice-prepared">
+        {prepared.items.slice(0, n).map((it, i) => (
+          <PracticeCard key={`p-${sig}-${i}`} n={i + 1} item={it} />
+        ))}
+      </ul>
+      {rest > 0 && (
+        <Button variant="soft" className="w-full" onClick={() => setShown({ sig, n: n + PREPARED_PAGE })} data-testid="practice-more-prepared">
+          📚 준비된 예문 더 보기 ({Math.min(rest, PREPARED_PAGE)}개 · AI 0회)
+        </Button>
+      )}
+
+      {set && (
+        <div className="space-y-3 pt-2" data-testid="practice-ai">
+          <p className="text-xs font-bold text-subtle">✨ AI가 만든 예문 · {set.round}번째</p>
           <ul className="space-y-3">
             {set.items.map((it, i) => (
-              <PracticeCard key={`${set.round}-${i}`} n={i + 1} item={it} />
+              <PracticeCard key={`a-${set.round}-${i}`} n={i + 1} item={it} />
             ))}
           </ul>
-          <Button variant="secondary" className="w-full" onClick={() => void draw(set.round + 1)} disabled={busy} data-testid="practice-more">
-            {busy ? 'AI가 예문을 만드는 중…' : '🔄 다른 예문 3개 (AI 1회)'}
-          </Button>
-          {set.chunks.map((c) => c.en).join('|') !== chunks.map((c) => c.en).join('|') && <p className="text-center text-xs text-subtle">고른 표현이 바뀌었어요 — ‘다른 예문 3개’를 누르면 새 표현으로 만들어요.</p>}
-        </>
+          {set.chunks.map((c) => c.en).join('|') !== sig && <p className="text-center text-xs text-subtle">고른 표현이 바뀌었어요 — 아래 버튼을 누르면 새 표현으로 만들어요.</p>}
+        </div>
       )}
+      <div className="space-y-1 border-t border-line pt-3">
+        <Button variant="secondary" size="sm" className="w-full" onClick={() => void draw(set ? set.round + 1 : 1)} disabled={busy} data-testid="practice-more">
+          {busy ? 'AI가 예문을 만드는 중…' : '🔄 다른 예문 3개 (AI 1회)'}
+        </Button>
+        <p className="text-center text-xs text-subtle">선택 · 준비된 예문 말고 더 해 보고 싶을 때만</p>
+      </div>
       {wait && <p className="text-center text-xs text-subtle">{wait}</p>}
       {error && (
         <p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" data-testid="practice-error">
-          {error} — ‘✍️ 직접 모드’나 상단 ＋ 빠른 기록은 지금도 쓸 수 있어요.
+          {error} — 위의 준비된 예문은 그대로 쓸 수 있어요.
         </p>
       )}
     </div>

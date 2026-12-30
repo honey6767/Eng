@@ -375,6 +375,34 @@ describe('가벼운 모델 Gemini 호출', () => {
     expect(g.calls).toHaveLength(2);
   });
 
+  it('예문 뽑기·메모 번역(짧은 답)은 오래 기다리지 않는다: 응답 없음 → 예비 모델 한 번 · 둘 다 없으면 거절(오늘 횟수 되돌림)', async () => {
+    const kp = validateTaskRequest({ task: 'kopractice', chunks: [{ en: 'grab a bite', ko: '' }], context: '', count: 3, round: 1, promptVersion: 'kp1' })!;
+    const hang = (c: Call, init?: RequestInit) => new Promise<Response>((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('timeout'))));
+    const calls: string[] = [];
+    const f = (async (u: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? 'null'));
+      calls.push(`${String(u).endsWith('/interactions') ? 'I' : 'G'}:${body?.model ?? ''}`);
+      return body?.model === 'gemini-4-hydrogen' ? hang({ url: String(u), body }, init) : ok({ ...completed, model: 'gemini-3.8-flash' });
+    }) as unknown as typeof fetch;
+    const r = await createGeminiClient({ apiKey: 'k', fetch: f, textAttemptMs: 20 }).create(kp);
+    expect(r).toMatchObject({ kind: 'completed', model: 'gemini-3.8-flash' });
+    expect(calls).toEqual(['I:gemini-4-hydrogen', 'I:gemini-3.8-flash']);
+    resetWorkingTextModel();
+    const none = (async (_u: string, init?: RequestInit) => hang({ url: '', body: null }, init)) as unknown as typeof fetch;
+    const r2 = await createGeminiClient({ apiKey: 'k', fetch: none, textAttemptMs: 20 }).create(kp);
+    expect(r2).toMatchObject({ kind: 'rejected', httpStatus: 504 });
+    expect((r2 as { message: string }).message).toContain('응답 없음');
+    // 긴 답(복습 게임 등)은 예전처럼 한 번에 오래 기다리고, 응답이 없으면 그 자리에서 끝
+    resetWorkingTextModel();
+    let n = 0;
+    const lostOnce = (async () => {
+      n++;
+      throw new Error('net');
+    }) as unknown as typeof fetch;
+    expect(await createGeminiClient({ apiKey: 'k', fetch: lostOnce, textAttemptMs: 20 }).create(validateTaskRequest(game())!)).toMatchObject({ kind: 'unknown', message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' });
+    expect(n).toBe(1);
+  });
+
   it('503으로 넘어간 뒤 통한 예비 모델을 기억해 다음 요청은 바로 예비 모델로', async () => {
     const { f, calls } = fake((c) => (c.body?.model === 'gemini-4-hydrogen' ? ok({}, 503) : ok({ ...completed, model: 'gemini-3.8-flash' })));
     const g = createGeminiClient({ apiKey: 'k', fetch: f });

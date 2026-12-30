@@ -444,7 +444,7 @@ function MineStep({ savedToday }: { savedToday: number }) {
       <div className="min-w-0 flex-1">
         <p className="text-xl font-extrabold">✍️ 내 문장 만들기</p>
         <p className="mt-1 text-sm text-muted">
-          🎯 <b>연습 모드</b>: AI 한국어 예문 3개를 보고 영어로 떠올린 뒤 정답을 확인해 저장 · ✍️ <b>직접 모드</b>: 내가 쓰고 AI 교정. 마음에 드는 문장만 <b>+ 내 문장</b>.
+          🎯 <b>연습 모드</b>: 준비된 한국어 예문(AI 0회)을 보고 영어로 떠올린 뒤 정답을 확인해 저장 · ✍️ <b>직접 모드</b>: 내가 쓰고 AI 교정. 마음에 드는 문장만 <b>+ 내 문장</b>.
           {savedToday > 0 && <b className="text-ok"> 오늘 {savedToday}문장 저장했어요.</b>}
         </p>
       </div>

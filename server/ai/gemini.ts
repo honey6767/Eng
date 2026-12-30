@@ -22,6 +22,8 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-3.6-flash';
 export const DEFAULT_TEXT_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
 /** 가벼운 모델 바로 받기(동기) 시간 제한 */
 export const GEMINI_SYNC_TIMEOUT_MS = 50_000;
+/** 가벼운 텍스트 모델 한 번 기다리는 시간 — 붐빌 때 60초를 다 기다리지 않고 예비 모델로 넘어간다 (두 번 합쳐도 Worker 요청 안에 끝남) */
+export const GEMINI_TEXT_ATTEMPT_MS = 25_000;
 /** 생성·조회 요청 하나의 시간 제한 (백그라운드라 생성은 보통 몇 초) */
 export const GEMINI_REQUEST_TIMEOUT_MS = 60_000;
 
@@ -270,7 +272,7 @@ export const resetWorkingTextModel = () => {
   workingText.via = null;
 };
 
-export function createGeminiClient(opts: { apiKey: string | null; model?: string; textModels?: string[]; fetch: typeof fetch; timeoutMs?: number; log?: (msg: string) => void }): GeminiClient {
+export function createGeminiClient(opts: { apiKey: string | null; model?: string; textModels?: string[]; fetch: typeof fetch; timeoutMs?: number; textAttemptMs?: number; log?: (msg: string) => void }): GeminiClient {
   const model = opts.model?.trim() || DEFAULT_GEMINI_MODEL;
   const textModels = opts.textModels?.length ? opts.textModels : DEFAULT_TEXT_MODELS;
   const timeoutMs = opts.timeoutMs ?? GEMINI_REQUEST_TIMEOUT_MS;
@@ -304,17 +306,20 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
    * 설정한 모델이 모두 안 되면 모델 목록에서 실제 이름을 찾아 한 번 더. 한도 초과(429)·키 문제·서버 오류(5xx)·응답 없음은 그 자리에서 끝낸다.
    */
   const createText = async (input: AiTaskRequest): Promise<GeminiCreateResult> => {
-    const ms = Math.max(timeoutMs, GEMINI_SYNC_TIMEOUT_MS);
+    // 짧은 답(예문 3개·메모 번역)은 25초만 기다리고 예비 모델로 — 긴 답(대화문 등)은 그대로 한 번에 오래 기다린다
+    const short = input.task === 'memoen' || input.task === 'kopractice';
+    const ms = short ? (opts.textAttemptMs ?? GEMINI_TEXT_ATTEMPT_MS) : Math.max(timeoutMs, GEMINI_SYNC_TIMEOUT_MS);
+    const lostResult: GeminiCreateResult = { kind: 'unknown', httpStatus: null, message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' };
     const notes: string[] = [];
-    /** 일시적 서버 오류(5xx)를 받은 HTTP 상태 — 그 모델은 건너뛰고 예비 모델로 한 번 넘어간다 */
+    /** 일시적 서버 오류(5xx)·응답 없음(시간 초과)을 받은 상태 — 그 모델은 건너뛰고 예비 모델로 한 번 넘어간다 (응답 없음은 0) */
     const busy: number[] = [];
-    const lost: GeminiCreateResult = { kind: 'unknown', httpStatus: null, message: 'Gemini에 요청을 보낸 뒤 응답을 받지 못했어요.' };
+    const lost = 'lost' as const;
     const serverError = (m: string, via: string, res: Response, json: Json | null): 'busy' => {
       busy.push(res.status);
       notes.push(`${m} ${via} HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
       return 'busy';
     };
-    const viaInteractions = async (m: string): Promise<GeminiCreateResult | null | 'busy'> => {
+    const viaInteractions = async (m: string): Promise<GeminiCreateResult | null | 'busy' | typeof lost> => {
       const r = await post(`${GEMINI_BASE}/interactions`, createBodyFor(m, input), ms);
       if (!r) return lost;
       const { res, json } = r;
@@ -331,7 +336,7 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
       notes.push(`${m} Interactions HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
       return null;
     };
-    const viaGenerate = async (m: string): Promise<GeminiCreateResult | null | 'busy'> => {
+    const viaGenerate = async (m: string): Promise<GeminiCreateResult | null | 'busy' | typeof lost> => {
       const r = await post(`${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`, buildGenerateBody(input), ms);
       if (!r) return lost;
       const { res, json } = r;
@@ -347,9 +352,16 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
       notes.push(`${m} generateContent HTTP ${res.status}${errorMessage(json) ? `: ${errorMessage(json).slice(0, 120)}` : ''}`);
       return null;
     };
+    /** 응답 없음(시간 초과·연결 끊김) — 붐빌 때 흔하다. 예비 모델로 넘어간다 */
+    const noAnswer = (m: string, via: string): 'busy' => {
+      busy.push(0);
+      notes.push(`${m} ${via}: ${Math.round(ms / 1000)}초 안에 응답 없음`);
+      return 'busy';
+    };
     const tryModel = async (m: string, only?: 'interactions' | 'generate'): Promise<GeminiCreateResult | null> => {
       if (only !== 'generate') {
-        const a = await viaInteractions(m);
+        const a0 = await viaInteractions(m);
+        const a = a0 === lost ? (short ? noAnswer(m, 'Interactions') : lostResult) : a0;
         // 일시적 서버 오류(503 과부하 등) → 같은 모델로 다른 방식은 시도하지 않고 다음(예비) 모델로
         if (a === 'busy') return null;
         if (a) {
@@ -357,7 +369,8 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
           return a;
         }
       }
-      const b = await viaGenerate(m);
+      const b0 = await viaGenerate(m);
+      const b = b0 === lost ? (short ? noAnswer(m, 'generateContent') : lostResult) : b0;
       if (b === 'busy') return null;
       if (b?.kind === 'completed') Object.assign(workingText, { model: m, via: 'generate' });
       return b;
@@ -365,7 +378,9 @@ export function createGeminiClient(opts: { apiKey: string | null; model?: string
     /** 서버 오류만 받고 끝났을 때 — 503(과부하)만이면 처리되지 않은 것이 확실 → 거절(오늘 횟수 되돌림), 그 밖 5xx는 사용한 것으로 */
     const busyResult = (): GeminiCreateResult => {
       const message = `Gemini 서버가 지금 붐벼요 — 잠시 뒤 다시 시도해 주세요. (${notes.join(' / ')})`.slice(0, 600);
-      return busy.every((x) => x === 503) ? { kind: 'rejected', httpStatus: 503, reason: 'invalid', message } : { kind: 'unknown', httpStatus: busy[busy.length - 1], message };
+      // 503(과부하)·응답 없음만이면 결과를 하나도 못 받음 → 거절(오늘 횟수 되돌림). 그 밖 5xx는 사용한 것으로
+      if (busy.every((x) => x === 503 || x === 0)) return { kind: 'rejected', httpStatus: busy.includes(503) ? 503 : 504, reason: 'invalid', message };
+      return { kind: 'unknown', httpStatus: busy.filter((x) => x).pop() ?? null, message };
     };
 
     const tried: string[] = [];

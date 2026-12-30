@@ -123,30 +123,37 @@ try {
     check('표현은 최대 2개까지만 골라짐', on === 2);
   }
   // 🎯 연습 모드 (기본)
-  check('2단계는 🎯 연습 모드가 기본 · 탭 2개', (await page.getByTestId('mine-mode-practice').getAttribute('aria-selected')) === 'true' && (await page.getByTestId('mine-mode-direct').count()) === 1 && (await page.getByTestId('practice-draw').count()) === 1 && (await page.getByTestId('mine-ko').count()) === 0);
-  const pickedChunks = await chips.evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').map((e) => e.querySelector('.en').textContent.replace(/^✓ /, '')));
   const aiP = aiCalls.length;
-  await page.getByTestId('practice-draw').tap();
-  await page.getByTestId('practice-item').first().waitFor({ timeout: 40000 });
-  check('✨ 한국어 예문 3개 뽑기 → AI 1회 · 예문 3개 · 영어는 가려짐', aiCalls.length === aiP + 1 && (await page.getByTestId('practice-item').count()) === 3 && (await page.getByTestId('practice-en').count()) === 0);
-  check('고른 표현으로 만든 예문', (await page.getByTestId('practice-item').allInnerTexts()).join(' ').includes(pickedChunks[0]), pickedChunks.join(','));
+  await page.getByTestId('practice-item').first().waitFor({ timeout: 5000 });
+  check('2단계는 🎯 연습 모드가 기본 · 탭 2개 · 들어오자마자 준비된 예문 (AI 0회 · 뽑기 버튼 없음)', (await page.getByTestId('mine-mode-practice').getAttribute('aria-selected')) === 'true' && (await page.getByTestId('mine-mode-direct').count()) === 1 && (await page.getByTestId('practice-draw').count()) === 0 && (await page.getByTestId('mine-ko').count()) === 0 && aiCalls.length === aiP);
+  const pickedChunks = await chips.evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').map((e) => e.querySelector('.en').textContent.replace(/^✓ /, '')));
+  const prepTexts = (await page.getByTestId('practice-item').allInnerTexts()).join(' ');
+  check('준비 예문 3개 · 영어는 가려짐 · 고른 표현으로', (await page.getByTestId('practice-item').count()) === 3 && (await page.getByTestId('practice-en').count()) === 0 && (prepTexts.includes(pickedChunks[0]) || /일상 회화/.test(await page.getByTestId('practice-note').innerText())), pickedChunks.join(','));
   const p1 = page.getByTestId('practice-item').first();
   await p1.getByTestId('practice-reveal').tap();
-  check('정답 확인 → 영어 정답 + 한국어 뜻 (고칠 수 있는 칸)', /^\[Mock 1-1\]/.test(await p1.getByTestId('practice-en').inputValue()) && (await p1.getByTestId('practice-ko-edit').inputValue()) === (await p1.getByTestId('practice-ko').innerText()));
+  const ans = await p1.getByTestId('practice-en').inputValue();
+  check('정답 확인 → 준비된 영어 정답 + 한국어 뜻 (고칠 수 있는 칸)', ans.length > 3 && !/Mock/.test(ans) && (await p1.getByTestId('practice-ko-edit').inputValue()) === (await p1.getByTestId('practice-ko').innerText()), ans);
   const PEN = "I'm gonna grab a bite after work.";
   await p1.getByTestId('practice-en').fill(PEN);
   await p1.getByTestId('practice-ko-edit').fill('퇴근하고 간단히 뭐 좀 먹을 거야.');
   await page.screenshot({ path: `${SHOTS}/routine-00-practice.png` });
   await p1.getByTestId('practice-save').tap();
   check('살짝 고쳐서 + 내 문장 → 저장', await waitFor(async () => (await activeChunks(page)).some((c) => c.en === PEN && c.ko === '퇴근하고 간단히 뭐 좀 먹을 거야.')));
+  if (await page.getByTestId('practice-more-prepared').count()) {
+    await page.getByTestId('practice-more-prepared').tap();
+    check('📚 준비된 예문 더 보기 → 더 나옴 (AI 0회)', (await page.getByTestId('practice-item').count()) > 3 && aiCalls.length === aiP);
+  }
   await page.reload();
-  await page.getByTestId('practice-item').first().waitFor();
-  check('다시 열어도 오늘 뽑은 예문 그대로 (AI 다시 안 부름)', (await page.getByTestId('practice-item').count()) === 3 && aiCalls.length === aiP + 1);
+  await page.getByTestId('practice-item').first().waitFor({ timeout: 5000 });
+  check('다시 열어도 준비 예문 바로 (AI 0회)', (await page.getByTestId('practice-item').count()) === 3 && aiCalls.length === aiP && (await page.getByTestId('practice-ai').count()) === 0);
   for (const c of await page.getByTestId('mine-chunk').all()) if ((await c.getAttribute('aria-pressed')) === 'true') await c.tap();
-  check('표현 칩은 선택 사항 — 모두 빼도 됨', (await page.getByTestId('mine-chunk').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').length)) === 0);
+  check('표현 칩은 선택 사항 — 모두 빼면 오늘의 일상 회화 예문 3개 (AI 0회)', (await page.getByTestId('mine-chunk').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').length)) === 0 && /일상 회화/.test(await page.getByTestId('practice-note').innerText()) && (await page.getByTestId('practice-item').count()) === 3 && aiCalls.length === aiP);
   await page.getByTestId('practice-more').tap();
-  await waitFor(async () => /\[연습 2-1\]/.test(await page.getByTestId('practice-ko').first().innerText()), 200);
-  check('🔄 다른 예문 3개 → AI 1회 더 · 새 예문 (표현 없이도)', aiCalls.length === aiP + 2 && /\[연습 2-1\]/.test(await page.getByTestId('practice-ko').first().innerText()));
+  await page.getByTestId('practice-ai').waitFor({ timeout: 40000 });
+  check('🔄 다른 예문 3개 (선택) → AI 1회 · 준비 예문 아래에 AI 예문 3개', aiCalls.length === aiP + 1 && (await page.getByTestId('practice-item').count()) === 6 && /\[연습 1-1\]/.test(await page.getByTestId('practice-ai').innerText()));
+  await page.reload();
+  await page.getByTestId('practice-ai').waitFor({ timeout: 5000 });
+  check('오늘 받은 AI 예문은 다시 열어도 그대로 (AI 다시 안 부름)', aiCalls.length === aiP + 1);
   await page.getByTestId('mine-chunk').first().tap();
   // ✍️ 직접 모드
   await page.getByTestId('mine-mode-direct').tap();
