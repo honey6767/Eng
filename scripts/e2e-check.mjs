@@ -121,8 +121,9 @@ async function runSuite(label, contextOptions) {
   await page.getByRole('tab', { name: /주요 표현/ }).waitFor();
   check('주요 표현 노트: 영상 설명/AI 보충 구분', await visible(page.getByText('AI 보충', { exact: true })));
   await page.screenshot({ path: `${SHOTS}/${label}-03-video-preview.png`, fullPage: true });
-  await page.getByRole('tab', { name: /핵심 문장/ }).click();
-  check('핵심 문장 5개', await countIs(page.locator('main ol > li'), 5));
+  // 핵심 문장은 '원문·Chunk' 탭에 있다 (샘플 영상은 직접 고른 핵심 문장 카드 목록)
+  await page.getByRole('tab', { name: /원문·Chunk/ }).click();
+  check('핵심 문장 5개', (await countIs(page.getByTestId('key-sentence-card'), 5)) && (await textIs(page.getByTestId('key-sentence-count'), 5)));
   await checkOverflow('영상 상세');
   await page.screenshot({ path: `${SHOTS}/${label}-04-video-sentences.png`, fullPage: true });
   await page.getByRole('tab', { name: /자막/ }).click();
@@ -162,6 +163,9 @@ async function runSuite(label, contextOptions) {
     await nav('표현 노트').click();
   }
   await page.getByRole('heading', { name: '표현 노트' }).waitFor();
+  // 취약 표현 수는 홈에서 빠지고 표현 노트의 '취약' 필터 탭에 표시된다
+  const weakTab = page.getByTestId('note-tab-weak');
+  check('표현 노트 취약 표현 4개', await textIs(weakTab, '취약 4'));
   const card = page.locator('main li').filter({ hasText: 'need a hand' });
   await card.getByLabel('어렵다고 표시').check();
   await card.getByRole('button', { name: /즐겨찾기/ }).click();
@@ -173,9 +177,7 @@ async function runSuite(label, contextOptions) {
   const reloadedBox = page.locator('main li').filter({ hasText: 'need a hand' }).getByLabel('어렵다고 표시');
   await reloadedBox.waitFor();
   check('어려움 표시 → 새로고침 후 유지', await reloadedBox.isChecked());
-  await nav('홈').click();
-  await page.getByTestId('course').waitFor();
-  check('홈 취약 표현 4 → 5 반영', await visible(page.getByText('다시 만나면 좋은 표현 5개', { exact: false })));
+  check('취약 표현 4 → 5 반영', await textIs(weakTab, '취약 5'));
 
   // 5. 즐겨찾기 화면
   if (isMobile) {
