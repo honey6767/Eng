@@ -442,9 +442,9 @@ function MineStep({ savedToday }: { savedToday: number }) {
   return (
     <Card className="flex flex-col gap-4 p-6 sm:flex-row sm:items-center" data-testid="course-mine">
       <div className="min-w-0 flex-1">
-        <p className="text-xl font-extrabold">✍️ 내 문장 만들기 & AI 교정</p>
+        <p className="text-xl font-extrabold">✍️ 내 문장 만들기</p>
         <p className="mt-1 text-sm text-muted">
-          방금 외운 표현 1~2개로 내 얘기를 한 문장 → AI가 자연스럽게 고쳐 주면 <b>영어 + 한국어 뜻</b>을 한 번에 저장해요. 몇 개든 괜찮아요.
+          🎯 <b>연습 모드</b>: AI 한국어 예문 3개를 보고 영어로 떠올린 뒤 정답을 확인해 저장 · ✍️ <b>직접 모드</b>: 내가 쓰고 AI 교정. 마음에 드는 문장만 <b>+ 내 문장</b>.
           {savedToday > 0 && <b className="text-ok"> 오늘 {savedToday}문장 저장했어요.</b>}
         </p>
       </div>

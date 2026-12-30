@@ -3,7 +3,7 @@ import { handleAiExtract, parseCaps, readUsage, type AiCaps } from './extractHan
 import { memoryLedgerStore, pacificDate } from './ledger.ts';
 import { createMockGemini } from './mockGemini.ts';
 import { createGeminiClient, DEFAULT_TEXT_MODELS, isModelUnavailable, parseTextModels, pickDiscoveredModels, resetWorkingTextModel } from './gemini.ts';
-import { buildChatDialoguePrompt, buildDrillSetPrompt, buildDrillCheckPrompt, buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
+import { buildMemoEnPrompt, buildKoPracticePrompt, buildChatDialoguePrompt, buildDrillSetPrompt, buildDrillCheckPrompt, buildNotesDialoguePrompt, buildSituDialoguePrompt, buildSituCheckPrompt, buildChatPrompt, buildGameCheckPrompt, buildGamePrompt, isTextLaneTask, validateTaskRequest } from './tasks.ts';
 import { createBodyFor } from './gemini.ts';
 
 const KEY = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
@@ -441,5 +441,49 @@ describe('가벼운 모델 Gemini 호출', () => {
     expect(isModelUnavailable(429, null)).toBe(false);
     expect(parseTextModels(undefined)).toEqual(['gemini-4-hydrogen', 'gemini-3.8-flash']);
     expect(parseTextModels('gemini-3.8-flash, bad model!')).toEqual(['gemini-3.8-flash']);
+  });
+});
+
+describe('빠른 기록 메모 → 영어 (memoen) · 연습 모드 예문 (kopractice)', () => {
+  const memo = (p: Record<string, unknown> = {}) => ({ task: 'memoen', memos: ['오늘은 여기까지 하자', '나 완전 녹초야'], promptVersion: 'me1', ...p });
+  const prac = (p: Record<string, unknown> = {}) => ({ task: 'kopractice', chunks: [{ en: 'grab a bite', ko: '간단히 뭘 먹다' }], context: '저녁 메뉴 정하기', count: 3, round: 1, promptVersion: 'kp1', ...p });
+  it('memoen 검사: 메모 1~10개 · 각 200자 이하 · 가벼운 모델 · 바로 받기 · 순서·개수 그대로', () => {
+    const r = validateTaskRequest(memo());
+    expect(r).toMatchObject({ task: 'memoen', memos: ['오늘은 여기까지 하자', '나 완전 녹초야'] });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(memo({ memos: [] }))).toBeNull();
+    expect(validateTaskRequest(memo({ memos: Array(11).fill('a') }))).toBeNull();
+    expect(validateTaskRequest(memo({ memos: ['x'.repeat(201)] }))).toBeNull();
+    expect(validateTaskRequest(memo({ memos: ['  '] }))).toBeNull();
+    const p = buildMemoEnPrompt(r as never);
+    expect(p).toContain('1. 오늘은 여기까지 하자\n2. 나 완전 녹초야');
+    expect(p).toContain('같은 개수 (2개)');
+    const body = createBodyFor('gemini-4-hydrogen', r!) as { background: boolean; response_format: { schema: { required: string[] } } };
+    expect(body.background).toBe(false);
+    expect(body.response_format.schema.required).toEqual(['items']);
+  });
+  it('kopractice 검사: Chunk 0~2개 · 예문 3개 · round 1~50', () => {
+    const r = validateTaskRequest(prac());
+    expect(r).toMatchObject({ task: 'kopractice', count: 3, round: 1 });
+    expect(isTextLaneTask(r!)).toBe(true);
+    expect(validateTaskRequest(prac({ chunks: [] }))).toMatchObject({ chunks: [] });
+    expect(validateTaskRequest(prac({ chunks: Array(3).fill({ en: 'a', ko: 'b' }) }))).toBeNull();
+    expect(validateTaskRequest(prac({ count: 5 }))).toBeNull();
+    expect(validateTaskRequest(prac({ round: 0 }))).toBeNull();
+    expect(validateTaskRequest(prac({ context: 'x'.repeat(201) }))).toBeNull();
+    const p = buildKoPracticePrompt(r as never);
+    expect(p).toContain('- grab a bite (간단히 뭘 먹다)');
+    expect(p).toContain('문장 3개');
+    expect(buildKoPracticePrompt(validateTaskRequest(prac({ chunks: [] })) as never)).toContain('(없음 — 일상 회화');
+  });
+  it('가짜 Gemini: 메모 수만큼 · 예문 3개 · [한도]면 429', async () => {
+    const store = memoryLedgerStore();
+    const g = createMockGemini();
+    const run = (k: string, b: unknown) => handleAiExtract({ idempotencyKey: k, body: b }, { store, gemini: g, caps: { ...caps, dailyTextRequests: 9 }, now: () => T });
+    const a = await run(KEY(81), memo());
+    expect(JSON.parse((a.body as { resultText: string }).resultText).items.map((x: { en: string }) => x.en)).toEqual(["Let's call it a day.", "I'm totally wiped out."]);
+    const b = await run(KEY(82), prac());
+    expect(JSON.parse((b.body as { resultText: string }).resultText).items).toHaveLength(3);
+    expect((await run(KEY(83), memo({ memos: ['[한도] 테스트'] }))).status).toBe(429);
   });
 });

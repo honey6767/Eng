@@ -122,7 +122,36 @@ try {
     const on = await chips.evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').length);
     check('표현은 최대 2개까지만 골라짐', on === 2);
   }
-  const chunk1 = (await chips.first().locator('.en').innerText()).replace(/^✓ /, '');
+  // 🎯 연습 모드 (기본)
+  check('2단계는 🎯 연습 모드가 기본 · 탭 2개', (await page.getByTestId('mine-mode-practice').getAttribute('aria-selected')) === 'true' && (await page.getByTestId('mine-mode-direct').count()) === 1 && (await page.getByTestId('practice-draw').count()) === 1 && (await page.getByTestId('mine-ko').count()) === 0);
+  const pickedChunks = await chips.evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').map((e) => e.querySelector('.en').textContent.replace(/^✓ /, '')));
+  const aiP = aiCalls.length;
+  await page.getByTestId('practice-draw').tap();
+  await page.getByTestId('practice-item').first().waitFor({ timeout: 40000 });
+  check('✨ 한국어 예문 3개 뽑기 → AI 1회 · 예문 3개 · 영어는 가려짐', aiCalls.length === aiP + 1 && (await page.getByTestId('practice-item').count()) === 3 && (await page.getByTestId('practice-en').count()) === 0);
+  check('고른 표현으로 만든 예문', (await page.getByTestId('practice-item').allInnerTexts()).join(' ').includes(pickedChunks[0]), pickedChunks.join(','));
+  const p1 = page.getByTestId('practice-item').first();
+  await p1.getByTestId('practice-reveal').tap();
+  check('정답 확인 → 영어 정답 + 한국어 뜻 (고칠 수 있는 칸)', /^\[Mock 1-1\]/.test(await p1.getByTestId('practice-en').inputValue()) && (await p1.getByTestId('practice-ko-edit').inputValue()) === (await p1.getByTestId('practice-ko').innerText()));
+  const PEN = "I'm gonna grab a bite after work.";
+  await p1.getByTestId('practice-en').fill(PEN);
+  await p1.getByTestId('practice-ko-edit').fill('퇴근하고 간단히 뭐 좀 먹을 거야.');
+  await page.screenshot({ path: `${SHOTS}/routine-00-practice.png` });
+  await p1.getByTestId('practice-save').tap();
+  check('살짝 고쳐서 + 내 문장 → 저장', await waitFor(async () => (await activeChunks(page)).some((c) => c.en === PEN && c.ko === '퇴근하고 간단히 뭐 좀 먹을 거야.')));
+  await page.reload();
+  await page.getByTestId('practice-item').first().waitFor();
+  check('다시 열어도 오늘 뽑은 예문 그대로 (AI 다시 안 부름)', (await page.getByTestId('practice-item').count()) === 3 && aiCalls.length === aiP + 1);
+  for (const c of await page.getByTestId('mine-chunk').all()) if ((await c.getAttribute('aria-pressed')) === 'true') await c.tap();
+  check('표현 칩은 선택 사항 — 모두 빼도 됨', (await page.getByTestId('mine-chunk').evaluateAll((els) => els.filter((e) => e.getAttribute('aria-pressed') === 'true').length)) === 0);
+  await page.getByTestId('practice-more').tap();
+  await waitFor(async () => /\[연습 2-1\]/.test(await page.getByTestId('practice-ko').first().innerText()), 200);
+  check('🔄 다른 예문 3개 → AI 1회 더 · 새 예문 (표현 없이도)', aiCalls.length === aiP + 2 && /\[연습 2-1\]/.test(await page.getByTestId('practice-ko').first().innerText()));
+  await page.getByTestId('mine-chunk').first().tap();
+  // ✍️ 직접 모드
+  await page.getByTestId('mine-mode-direct').tap();
+  await page.getByTestId('mine-ko').waitFor();
+  check('✍️ 직접 모드 탭 → 한국어 + 영어 써 보고 AI 교정 (주소 ?mode=direct)', /mode=direct/.test(page.url()) && (await page.getByTestId('mine-check').count()) === 1 && (await page.getByTestId('practice').count()) === 0);
   const KO = '어제 너무 피곤해서 눕자마자 잠들었어.';
   const EN = 'i was so tired that i drifted off right away.';
   await page.getByTestId('mine-ko').fill(KO);
@@ -138,8 +167,8 @@ try {
   await waitFor(async () => (await page.getByTestId('mine-save').getAttribute('data-state')) === 'saved');
   let mine = await activeChunks(page);
   check('💾 원클릭 → 내 문장(내 청크 리스트)에 영어+뜻 저장', mine.some((c) => c.en === fixed && c.ko === KO) && (await page.getByTestId('mine-save').getAttribute('data-state')) === 'saved');
-  await waitFor(async () => (await page.getByTestId('mine-saved-item').count()) === 1);
-  check('‘오늘 저장한 내 문장’ 목록에 바로 보임', (await page.getByTestId('mine-saved-item').count()) === 1);
+  await waitFor(async () => (await page.getByTestId('mine-saved-item').count()) === 2);
+  check('‘오늘 저장한 내 문장’ 목록에 바로 보임 (연습 모드 1 + 직접 모드 1)', (await page.getByTestId('mine-saved-item').count()) === 2);
 
   // 더 물어보기 → 답의 표현도 + 내 문장
   await page.getByTestId('mine-ask-toggle').tap();
@@ -281,7 +310,7 @@ try {
   check('줄 옆 `+ 내 문장` 버튼 (한 문장 줄 = 1개 · 세 문장 줄 = 내 문장 1·2·3)', (await lineLi(0).getByTestId('line-save').count()) === 1 && (await lineLi(1).getByTestId('line-save').allInnerTexts()).join('|') === '+ 내 문장 1|+ 내 문장 2|+ 내 문장 3');
   const before3 = (await activeChunks(page)).length;
   await lineLi(0).getByTestId('line-save').tap();
-  check('누르면 영어 문장 + 그 줄의 한국어 뜻이 내 문장에 저장', await waitFor(async () => (await activeChunks(page)).some((c) => /grab a bite/i.test(c.en) && c.ko === '이따 간단히 뭐 좀 먹을래?')));
+  check('누르면 영어 문장 + 그 줄의 한국어 뜻이 내 문장에 저장', await waitFor(async () => (await activeChunks(page)).some((c) => /^Do you want to grab a bite/i.test(c.en) && c.ko === '이따 간단히 뭐 좀 먹을래?')));
   check('저장 후 `✓ 저장됨` (다시 누를 수 없음)', await waitFor(async () => (await lineLi(0).getByTestId('line-save').getAttribute('data-state')) === 'saved' && (await lineLi(0).locator('button[data-testid="line-save"]').count()) === 0));
   await lineLi(1).getByTestId('line-save').nth(1).tap();
   await page.waitForTimeout(400);
@@ -330,7 +359,7 @@ try {
   check('줄 담기 AI 요청 0회', aiCalls.length === ai3);
   // 내일이 되면 홈 3단계 복습에 섞여 나옴 (저장 시각을 하루 앞으로)
   const box3 = await meta(page, 'myChunks');
-  for (const c of Object.values(box3.items)) if (["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /grab a bite/i.test(c.en)) c.createdAt = c.updatedAt = new Date(Date.now() - DAY).toISOString();
+  for (const c of Object.values(box3.items)) if (["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /^Do you want to grab a bite/i.test(c.en)) c.createdAt = c.updatedAt = new Date(Date.now() - DAY).toISOString();
   await putMeta(page, 'myChunks', box3);
   await page.goto(`${BASE}/recall`);
   await page.getByTestId('recall-card').waitFor();
@@ -342,11 +371,60 @@ try {
     await page.waitForTimeout(150);
   }
   check('다음 날: 담은 문장 3개가 3단계 복습 한 판에 그대로 나옴', ['이따 간단히 뭐 좀 먹을래?', '난 뭐든 좋아.', '지금 바로 알림 맞춰 둘게.'].every((k) => kos3.includes(k)), kos3.join(' | '));
-  const ids3 = Object.values(box3.items).filter((c) => ["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /grab a bite/i.test(c.en)).map((c) => c.id);
+  const ids3 = Object.values(box3.items).filter((c) => ["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /^Do you want to grab a bite/i.test(c.en)).map((c) => c.id);
   check('바로 나왔어요 → 담은 문장도 다음 복습 간격(레벨 1 · 3일 뒤)', await waitFor(async () => {
     const st3 = (await meta(page, 'speakStats'))?.items ?? {};
     return ids3.length === 3 && ids3.every((id) => st3[`rv|${id}`]?.level === 1);
   }));
+
+  // ── 4. ＋ 빠른 기록 (어느 화면에서나) ──
+  const aiQ = aiCalls.length;
+  await page.goto(`${BASE}/dialogues`);
+  await page.getByTestId('quick-add').tap();
+  await page.getByTestId('memo-tab').waitFor();
+  check('상단 ＋ 빠른 기록 → ‘🤔 영어로 뭐라 하지?’ 탭', (await page.getByTestId('quick-tab-memo').getAttribute('aria-selected')) === 'true');
+  for (const k of ['오늘은 여기까지 하자', '나 완전 녹초야', '그거 진짜 기대돼']) {
+    await page.getByTestId('memo-input').fill(k);
+    await page.getByTestId('memo-input').press('Enter');
+  }
+  await waitFor(async () => (await page.getByTestId('memo-item').count()) === 3);
+  await page.getByTestId('memo-input').fill('오늘은 여기까지 하자!');
+  await page.getByTestId('memo-add').tap();
+  check('한국어 메모 3개가 차곡차곡 (최신이 위) · 같은 말은 안 쌓임 · AI 0회', (await page.getByTestId('memo-ko').allInnerTexts()).join('|') === '그거 진짜 기대돼|나 완전 녹초야|오늘은 여기까지 하자' && /이미 모아 둔 말/.test(await page.getByTestId('memo-msg').innerText()) && aiCalls.length === aiQ);
+  await page.getByTestId('quick-add-close').tap();
+  await page.reload();
+  await page.getByTestId('quick-add-badge').waitFor();
+  check('닫았다 다시 열어도 메모 유지 · 버튼에 바꿀 메모 수(3)', (await page.getByTestId('quick-add-badge').innerText()) === '3');
+  await page.getByTestId('quick-add').tap();
+  await page.getByTestId('memo-translate').tap();
+  await waitFor(async () => (await page.getByTestId('memo-en').count()) === 3, 200);
+  const enOf = async (i) => page.getByTestId('memo-item').nth(i).getByTestId('memo-en').inputValue();
+  check('✨ 한 번에 영어로 바꾸기 → AI 1회 · 메모마다 영어', aiCalls.length === aiQ + 1 && (await enOf(1)) === "I'm totally wiped out." && (await enOf(2)) === "Let's call it a day.");
+  await page.screenshot({ path: `${SHOTS}/routine-07-quick-memo.png` });
+  await page.getByTestId('memo-item').nth(1).getByTestId('memo-save').tap();
+  check('+ 내 문장 → 영어 + 내 한국어 메모가 내 문장으로', await waitFor(async () => (await activeChunks(page)).some((c) => c.en === "I'm totally wiped out." && c.ko === '나 완전 녹초야') && (await page.getByTestId('memo-item').nth(1).getAttribute('data-state')) === 'saved'));
+  await page.getByTestId('memo-item').nth(0).getByTestId('memo-en').fill("I'm so looking forward to it.");
+  await page.getByTestId('memo-item').nth(0).getByTestId('memo-save').tap();
+  check('영어를 고쳐서 저장', await waitFor(async () => (await activeChunks(page)).some((c) => c.en === "I'm so looking forward to it." && c.ko === '그거 진짜 기대돼')));
+  await page.getByTestId('memo-item').nth(2).getByTestId('memo-save').tap();
+  check('이미 내 문장에 있는 표현(Let’s call it a day.) → 저장 안 함', await waitFor(async () => (await page.getByTestId('memo-item').nth(2).getByTestId('memo-save').getAttribute('data-state')) === 'exists'));
+  await page.getByTestId('memo-clear-saved').tap();
+  check('저장한 메모 정리 → 목록에서 빠짐 (저장 안 한 1개 남음)', await waitFor(async () => (await page.getByTestId('memo-item').count()) === 1));
+  await page.getByTestId('quick-tab-direct').tap();
+  await page.getByTestId('quick-add-en').fill('That rings a bell.');
+  await page.getByTestId('quick-add-save').tap();
+  check('✏️ 직접 입력: 한국어 뜻 필수', /한국어 뜻을 적어/.test(await page.getByTestId('quick-add-msg').innerText()));
+  await page.getByTestId('quick-add-ko').fill('어디서 들어 본 것 같아.');
+  await page.getByTestId('quick-add-save').tap();
+  await page.getByTestId('quick-add-dialog').waitFor({ state: 'detached' });
+  check('✏️ 직접 입력 → 바로 내 문장 저장', (await activeChunks(page)).some((c) => c.en === 'That rings a bell.' && c.ko === '어디서 들어 본 것 같아.'));
+  check('빠른 기록에서 AI 요청은 ✨ 바꾸기 1회뿐', aiCalls.length === aiQ + 1);
+  // 넓은 화면: 사이드바에도 ＋ 빠른 기록
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.getByTestId('quick-add-side').waitFor();
+  check('넓은 화면(아이패드 가로)에서는 사이드바 위에 ＋ 빠른 기록', await page.getByTestId('quick-add-side').isVisible());
+  await page.screenshot({ path: `${SHOTS}/routine-08-quick-side.png` });
+  await page.setViewportSize({ width: 810, height: 1080 });
 
   // 더 해보기 › 추가 훈련 → 복습 탭에서 펼쳐짐
   await page.goto(`${BASE}/`);

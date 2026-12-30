@@ -257,6 +257,38 @@ export interface AiChatDialogueRequest {
 }
 
 /**
+ * ＋ 빠른 기록 › 영어로 뭐라 하지? — 모아 둔 한국어 메모들을 한 번에 원어민 영어 한 문장씩으로 (가벼운 텍스트 모델, 1회)
+ * 결과: { items: [{ ko, en, noteKo }] } — 메모 순서·개수 그대로
+ */
+export const AI_MEMOEN_PROMPT_VERSION = 'me1';
+export const MEMOEN_LIMITS = { minMemos: 1, maxMemos: 10, koChars: 200 } as const;
+
+export interface AiMemoEnRequest {
+  task: 'memoen';
+  memos: string[];
+  promptVersion: string;
+}
+
+/**
+ * ✍️ 내 문장 만들기 › 연습 모드 — 오늘 배운 Chunk(0~2개)로 실제 쓸 만한 한국어 상황 문장 + 영어 정답 (가벼운 텍스트 모델, 1회)
+ * 결과: { items: [{ ko, en, chunk }] } — count개
+ */
+export const AI_KOPRACTICE_PROMPT_VERSION = 'kp1';
+export const KOPRACTICE_LIMITS = { maxChunks: 2, chunkChars: 120, meaningChars: 120, contextChars: 200, count: 3, maxRound: 50 } as const;
+
+export interface AiKoPracticeRequest {
+  task: 'kopractice';
+  /** 바탕이 될 Chunk (없으면 일상 문장) */
+  chunks: { en: string; ko: string }[];
+  /** 오늘 대화문 제목·상황 (없으면 빈 문자열) */
+  context: string;
+  count: number;
+  /** 같은 Chunk로 '다른 예문'을 받을 때 1씩 올림 */
+  round: number;
+  promptVersion: string;
+}
+
+/**
  * 표현 모음 → 대화문 — 학습자가 붙여 넣은 AI 대화·표현 목록에서 핵심 표현을 골라 A/B 대화문 1개를 만든다 (가벼운 텍스트 모델)
  */
 export const AI_NOTESDLG_PROMPT_VERSION = 'nd1';
@@ -387,7 +419,7 @@ export interface AiUsageResponse {
   text?: { used: number; cap: number; model: string };
 }
 
-export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest;
+export type AiTaskRequest = AiExtractRequest | AiContentRequest | AiDialogueRequest | AiPackRequest | AiDayPackRequest | AiPhrasesRequest | AiDaySentencesRequest | AiBmExamplesRequest | AiSentCheckRequest | AiAskRequest | AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest | AiMemoEnRequest | AiKoPracticeRequest;
 
 export const DAYPACK_LIMITS = { minSentences: 1, maxSentences: 20, sentenceChars: 500, chunkChars: 120, maxChunksPerSentence: 8 } as const;
 

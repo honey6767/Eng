@@ -1,4 +1,4 @@
-import type { AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest, AiDrillSetRequest, AiDrillCheckRequest, AiChatDialogueRequest } from '../../src/types/aiApi.ts';
+import type { AiMemoEnRequest, AiKoPracticeRequest, AiBmExamplesRequest, AiContentRequest, AiDayPackRequest, AiDialogueRequest, AiPackRequest, AiSentCheckRequest, AiAskRequest, AiGameRequest, AiGameCheckRequest, AiChatRequest, AiNotesDialogueRequest, AiSituDialogueRequest, AiSituCheckRequest, AiDrillSetRequest, AiDrillCheckRequest, AiChatDialogueRequest } from '../../src/types/aiApi.ts';
 import type { GeminiClient, GeminiGetResult } from './gemini.ts';
 
 const MOCK_CHUNKS = ['could use', 'a little break', 'right now', 'sounds like', 'a good idea', 'figure out', 'get back to', 'running late', 'catch up', 'no big deal', 'make it'];
@@ -245,6 +245,34 @@ export function mockNotesDialogue(r: AiNotesDialogueRequest) {
   return { title: '[가짜] 표현 모음 대화', situation: r.situationHint || '퇴근 후 친구와의 대화', chunks, lines, notes: `표현 ${picked.length}개를 넣었어요.` };
 }
 
+/** 가짜 메모 → 영어: 아는 말은 고정 답, 모르는 말은 '[가짜] …' 한 문장 */
+const MEMO_EN: Record<string, string> = {
+  '오늘은 여기까지 하자': "Let's call it a day.",
+  '나 완전 녹초야': "I'm totally wiped out.",
+  '그거 진짜 기대돼': "I'm really looking forward to it.",
+};
+export function mockMemoEn(r: AiMemoEnRequest) {
+  return {
+    items: r.memos.map((ko, i) => {
+      const key = ko.replace(/[.!?。\s]+$/u, '').trim();
+      const en = MEMO_EN[key] ?? `[Mock] This is memo number ${i + 1}.`;
+      return { ko, en, noteKo: MEMO_EN[key] ? '원어민이 자주 쓰는 표현이에요.' : '[가짜] 테스트용 번역' };
+    }),
+  };
+}
+
+/** 가짜 연습 문장: 고른 Chunk(없으면 기본 표현)로 한국어·영어 3개 — round마다 다른 문장 */
+export function mockKoPractice(r: AiKoPracticeRequest) {
+  const base = r.chunks[0]?.en ?? 'look forward to';
+  return {
+    items: Array.from({ length: r.count }, (_, i) => ({
+      ko: `[연습 ${r.round}-${i + 1}] ${r.chunks[i % Math.max(1, r.chunks.length)]?.ko || '기대된다'} 상황의 한국어 말.`,
+      en: `[Mock ${r.round}-${i + 1}] I'm using ${r.chunks[i % Math.max(1, r.chunks.length)]?.en ?? base} here.`,
+      chunk: r.chunks[i % Math.max(1, r.chunks.length)]?.en ?? base,
+    })),
+  };
+}
+
 /** 가짜 수다 → 원어민 대화문 — 학습자 말을 B 줄로, 고정 Chunk 3개를 넣는다 */
 export function mockChatDialogue(r: AiChatDialogueRequest) {
   const mine = r.messages.filter((m) => m.role === 'me').map((m) => m.text.replace(/\[[^\]]*\]/g, '').trim());
@@ -416,6 +444,14 @@ export function createMockGemini(): GeminiClient & { createCalls: string[]; getC
         if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
         const out = input.task === 'notesdlg' ? mockNotesDialogue(input) : input.task === 'situdlg' ? mockSituDialogue(input) : mockSituCheck(input);
         return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 500, outputTokens: 400, videoTokens: null } };
+      }
+      if (input.task === 'memoen' || input.task === 'kopractice') {
+        // '[한도]'가 들어 있으면 429 (AI를 못 쓸 때 메모·연습이 그대로 남는지 확인용)
+        createCalls.push(input.task);
+        const probe = input.task === 'memoen' ? input.memos.join(' ') : input.context + input.chunks.map((c) => c.en).join(' ');
+        if (probe.includes('[한도]')) return { kind: 'rejected', httpStatus: 429, reason: 'quota', message: 'Gemini 무료 사용 한도에 도달했어요.' };
+        const out = input.task === 'memoen' ? mockMemoEn(input) : mockKoPractice(input);
+        return { kind: 'completed', text: JSON.stringify(out), model: 'gemini-4-hydrogen', usage: { inputTokens: 200, outputTokens: 150, videoTokens: null } };
       }
       if (input.task === 'chatdlg') {
         // 학습자 말에 '[한도]'가 있으면 429 (다듬기를 못 했을 때 확인용)

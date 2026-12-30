@@ -295,7 +295,9 @@ try {
   await page.goto(`${BASE}/dialogues`);
   await page.getByTestId('quick-add').tap();
   await page.getByTestId('quick-add-dialog').waitFor();
-  check('상단 ＋ → 영어·뜻 두 칸 팝업', (await page.getByTestId('quick-add-en').count()) === 1 && (await page.getByTestId('quick-add-ko').count()) === 1);
+  check('상단 ＋ 빠른 기록 → 처음엔 ‘영어로 뭐라 하지?’ 탭', (await page.getByTestId('memo-tab').count()) === 1);
+  await page.getByTestId('quick-tab-direct').tap();
+  check('✏️ 직접 입력 탭 → 영어·뜻 두 칸', (await page.getByTestId('quick-add-en').count()) === 1 && (await page.getByTestId('quick-add-ko').count()) === 1);
   await page.getByTestId('quick-add-en').fill("I'm running a bit behind today.");
   await page.getByTestId('quick-add-ko').fill('오늘 좀 늦어지고 있어 (약속에 늦을 때)');
   await page.getByTestId('quick-add-save').tap();
@@ -303,10 +305,15 @@ try {
   const mineNow = Object.values((await meta(page, 'myChunks'))?.items ?? {}).filter((c) => !c.removedAt);
   check('완성형 문장도 내 청크 리스트에 저장', mineNow.some((c) => c.en === "I'm running a bit behind today." && c.ko === '오늘 좀 늦어지고 있어 (약속에 늦을 때)'));
   await page.getByTestId('quick-add').tap();
+  check('마지막으로 쓴 탭(직접 입력)으로 열림', (await page.getByTestId('direct-tab').count()) === 1);
   await page.getByTestId('quick-add-en').fill("  i'm running a bit BEHIND today  ");
   await page.getByTestId('quick-add-save').tap();
   await page.getByTestId('quick-add-msg').waitFor();
-  check('같은 표현(대소문자·공백·끝 마침표 무시) → 이미 있다고 알림 · 저장 안 함', /이미 내 청크에 있어요/.test(await page.getByTestId('quick-add-msg').innerText()) && Object.values((await meta(page, 'myChunks')).items).filter((c) => !c.removedAt).length === mineNow.length);
+  check('한국어 뜻이 비면 저장 안 함 · 뜻을 적어 달라고 알림', /한국어 뜻을 적어/.test(await page.getByTestId('quick-add-msg').innerText()));
+  await page.getByTestId('quick-add-ko').fill('늦어');
+  await page.getByTestId('quick-add-save').tap();
+  await page.getByTestId('quick-add-msg').waitFor();
+  check('같은 표현(대소문자·공백·끝 마침표 무시) → 이미 있다고 알림 · 저장 안 함', /이미 내 문장에 있어요/.test(await page.getByTestId('quick-add-msg').innerText()) && Object.values((await meta(page, 'myChunks')).items).filter((c) => !c.removedAt).length === mineNow.length);
   const bmBox = (await meta(page, 'reviewBookmarks')) ?? { version: 1, items: {} };
   const at = new Date().toISOString();
   bmBox.items['bm|call it a day'] = { id: 'bm|call it a day', text: 'Call it a day', meaningKo: '', contextEn: "Let's call it a day.", contextKo: '오늘은 여기까지 하자.', removedAt: null, createdAt: at, updatedAt: at };
@@ -314,6 +321,7 @@ try {
   await page.reload();
   await page.getByTestId('quick-add').tap();
   await page.getByTestId('quick-add-en').fill('call it a day.');
+  await page.getByTestId('quick-add-ko').fill('그만하자');
   await page.getByTestId('quick-add-save').tap();
   await page.getByTestId('quick-add-msg').waitFor();
   check('북마크에 있는 표현 → 이미 북마크에 있다고 알림', /이미 북마크에 있어요/.test(await page.getByTestId('quick-add-msg').innerText()));

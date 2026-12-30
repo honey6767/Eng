@@ -1,4 +1,8 @@
 import {
+  MEMOEN_LIMITS,
+  KOPRACTICE_LIMITS,
+  type AiMemoEnRequest,
+  type AiKoPracticeRequest,
   CHATDLG_LIMITS,
   type AiChatDialogueRequest,
   type ChatTopic,
@@ -67,10 +71,10 @@ import { isValidVideoId } from '../../src/utils/youtubeUrl.ts';
  * 프롬프트는 서버만 가진다(앱은 재료만 보낸다). 키·비밀정보는 여기 없다.
  */
 
-export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck' | 'drillset' | 'drillcheck' | 'chatdlg';
+export type TaskKind = 'extract' | 'content' | 'dialogue' | 'pack' | 'daypack' | 'phrases' | 'daysentences' | 'bmexamples' | 'sentcheck' | 'ask' | 'game' | 'gamecheck' | 'chat' | 'notesdlg' | 'situdlg' | 'situcheck' | 'drillset' | 'drillcheck' | 'chatdlg' | 'memoen' | 'kopractice';
 /** 가벼운 텍스트 모델로 보내는 작업 (영상 분석과 따로 하루 상한·요청 간격) */
-export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck', 'drillset', 'drillcheck', 'chatdlg'] as const;
-export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
+export const TEXT_LANE_TASKS = ['game', 'gamecheck', 'chat', 'notesdlg', 'situdlg', 'situcheck', 'drillset', 'drillcheck', 'chatdlg', 'memoen', 'kopractice'] as const;
+export const isTextLaneTask = (r: AiTaskRequest): r is AiGameRequest | AiGameCheckRequest | AiChatRequest | AiNotesDialogueRequest | AiSituDialogueRequest | AiSituCheckRequest | AiDrillSetRequest | AiDrillCheckRequest | AiChatDialogueRequest | AiMemoEnRequest | AiKoPracticeRequest => (TEXT_LANE_TASKS as readonly string[]).includes(taskOf(r));
 /** 장부 기록의 작업 이름(videoId 칸)으로 가벼운 모델 몫인지 */
 export const isTextLaneName = (name: string) => (TEXT_LANE_TASKS as readonly string[]).includes(name);
 /** 영상 주소를 보내는 작업 (영상 분량·길이 상한을 센다) */
@@ -215,6 +219,23 @@ export function validateTaskRequest(raw: unknown): AiTaskRequest | null {
     if (!messages.some((m) => m.role === 'me')) return null;
     if (!Number.isInteger(r.lineCount) || (r.lineCount as number) < L.minLines || (r.lineCount as number) > L.maxLines) return null;
     return { task: 'chatdlg', topic, messages, lineCount: r.lineCount as number, promptVersion: r.promptVersion } satisfies AiChatDialogueRequest;
+  }
+  if (r.task === 'memoen') {
+    const L = MEMOEN_LIMITS;
+    if (!Array.isArray(r.memos) || r.memos.length < L.minMemos || r.memos.length > L.maxMemos || !r.memos.every((m) => str(m, L.koChars))) return null;
+    return { task: 'memoen', memos: r.memos as string[], promptVersion: r.promptVersion } satisfies AiMemoEnRequest;
+  }
+  if (r.task === 'kopractice') {
+    const L = KOPRACTICE_LIMITS;
+    if (!Array.isArray(r.chunks) || r.chunks.length > L.maxChunks) return null;
+    const chunks: AiKoPracticeRequest['chunks'] = [];
+    for (const c of r.chunks as Record<string, unknown>[]) {
+      if (!c || !str(c.en, L.chunkChars) || !str(c.ko, L.meaningChars, 0)) return null;
+      chunks.push({ en: c.en, ko: c.ko });
+    }
+    if (!str(r.context, L.contextChars, 0) || r.count !== L.count) return null;
+    if (!Number.isInteger(r.round) || (r.round as number) < 1 || (r.round as number) > L.maxRound) return null;
+    return { task: 'kopractice', chunks, context: r.context, count: L.count, round: r.round as number, promptVersion: r.promptVersion } satisfies AiKoPracticeRequest;
   }
   if (r.task === 'notesdlg') {
     const L = NOTESDLG_LIMITS;
@@ -816,6 +837,57 @@ ${log}
    - text는 기본형(예: end up ~ing, I was planning to ~, call it a day). 한 단어짜리 흔한 단어는 뺍니다.
    - meaningKo: 짧은 한국어 뜻 / nuance: 언제·어떤 느낌으로 쓰는지 한국어 1문장 / example: 대화문과 다른 상황의 짧은 예문(en, ko)
 3) title: 한국어 짧은 제목(20자 이내) / situation: 한국어 상황 설명 1문장 / notes: 한국어 한 문장 — 학습자가 한 말에서 가장 크게 바꾼 점`;
+}
+
+// ─────────────────────────────────────────────
+// memoen — 한국어 메모 → 원어민 영어 한 문장씩
+// ─────────────────────────────────────────────
+
+export const MEMOEN_SCHEMA = {
+  type: 'object',
+  properties: { items: { type: 'array', items: { type: 'object', properties: { ko: { type: 'string' }, en: { type: 'string' }, noteKo: { type: 'string' } }, required: ['ko', 'en', 'noteKo'] } } },
+  required: ['items'],
+} as const;
+
+export function buildMemoEnPrompt(r: AiMemoEnRequest): string {
+  const list = r.memos.map((m, i) => `${i + 1}. ${m}`).join('\n');
+  return `당신은 한국인 학습자를 돕는 친절한 영어 회화 튜터입니다. 학습자가 하루 동안 "영어로 뭐라 하지?" 싶었던 한국어 말을 모아 왔습니다.
+
+[모아 둔 말]
+${list}
+
+할 일: 각 말을 원어민 친구끼리 실제로 가장 자연스럽게 하는 영어 한 문장으로 바꿉니다.
+- items: 위 말과 같은 순서·같은 개수 (${r.memos.length}개). 한 항목 = 한 말.
+  - ko: 그 한국어 말 그대로 (번호 없이)
+  - en: 짧은 회화체 영어 딱 한 문장 (마침표·물음표·느낌표는 끝에 하나만). 직역보다 원어민이 실제로 쓰는 덩어리 표현을 우선합니다.
+  - noteKo: 핵심 표현과 느낌을 한국어 한 줄로. 어려운 문법 용어는 피합니다.
+- 말이 영어와 관계없거나 이해할 수 없으면 en은 빈 문자열, noteKo에 짧은 이유.`;
+}
+
+// ─────────────────────────────────────────────
+// kopractice — 오늘 배운 Chunk → 한국어 상황 문장 + 영어 정답
+// ─────────────────────────────────────────────
+
+export const KOPRACTICE_SCHEMA = {
+  type: 'object',
+  properties: { items: { type: 'array', items: { type: 'object', properties: { ko: { type: 'string' }, en: { type: 'string' }, chunk: { type: 'string' } }, required: ['ko', 'en', 'chunk'] } } },
+  required: ['items'],
+} as const;
+
+export function buildKoPracticePrompt(r: AiKoPracticeRequest): string {
+  const chunks = r.chunks.length ? r.chunks.map((c) => `- ${c.en}${c.ko ? ` (${c.ko})` : ''}`).join('\n') : '(없음 — 일상 회화에서 자주 쓰는 유용한 덩어리 표현을 골라 씁니다)';
+  return `당신은 한국인 학습자를 위한 영어 회화 코치입니다. 학습자가 오늘 배운 표현으로 "한국어를 보고 영어로 말해 보는" 연습을 합니다.
+
+[오늘 배운 표현]
+${chunks}
+[오늘 대화문] ${r.context || '(없음)'}
+[몇 번째 뽑기] ${r.round} (2 이상이면 앞 번과 다른 상황으로)
+
+할 일: 학습자가 실제 생활에서 바로 쓸 만한 짧은 문장 ${r.count}개를 만듭니다.
+- items: ${r.count}개. 오늘 대화문과는 다른, 직장·친구·가족·취미 등 일상 상황으로 골고루.
+  - ko: 학습자가 실제로 하고 싶을 법한 자연스러운 한국어 말 한 문장 (번역투 금지)
+  - en: 그 말을 원어민이 하는 영어 딱 한 문장. 배운 표현이 있으면 꼭 넣습니다(시제·인칭은 바꿔도 됨). 짧은 회화체.
+  - chunk: en에 들어간 배운 표현의 기본형 (배운 표현이 없으면 en의 핵심 덩어리 표현)`;
 }
 
 // ─────────────────────────────────────────────

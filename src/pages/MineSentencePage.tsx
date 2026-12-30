@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { poolStore } from '@/repositories';
 import { normKey } from '@/repositories/mistakeStore';
 import { loadTodayChunks, usedChunk } from '@/services/speak';
@@ -14,14 +14,16 @@ import { Button } from '@/components/ui/Button';
 import { Loading } from '@/components/ui/Loading';
 import { SaveMineButton } from '@/components/mine/SaveMineButton';
 import { AskPanel } from '@/components/questions/AskPanel';
+import { drawKoPractice, loadPracticeSet, type PracticeSet } from '@/services/quickRecord';
 
 const PICK_MAX = 2;
 const field = 'w-full rounded-xl border border-line bg-surface px-3 py-2.5 text-[16px] focus:border-brand focus:outline-none';
 
 /**
- * ✍️ 내 문장 만들기 & AI 피드백
- * 오늘 외운 대화문의 청크 1~2개 → 하고 싶은 말(한국어) → 영어로 써 보기 → AI 교정(누를 때만 1회)
- * → 교정된 영어 + 내 한국어 뜻을 원클릭으로 내 문장(누적 복습함)에 저장. 몇 개든 계속 만들 수 있다.
+ * ✍️ 내 문장 만들기 — 두 가지 모드
+ * - 🎯 연습 모드(기본): 오늘 표현(선택 0~2개)으로 AI가 한국어 예문 3개(1회) → 영어로 떠올려 보고 정답 확인 → 살짝 고쳐 `+ 내 문장`
+ * - ✍️ 직접 모드: 하고 싶은 말(한국어) → 영어로 써 보기 → AI 교정(1회) → 원클릭 저장
+ * 저장한 문장은 모두 내 문장(누적 복습함) → 내일부터 홈 3단계 복습. 한국어 메모 모으기는 상단 ＋ 빠른 기록에서.
  */
 export function MineSentencePage() {
   const today = useLiveData(() => loadTodayChunks(6), []);
@@ -39,6 +41,9 @@ export function MineSentencePage() {
   const [fixEn, setFixEn] = useState('');
   const [fixKo, setFixKo] = useState('');
   const [ask, setAsk] = useState(false);
+  const [params, setParams] = useSearchParams();
+  const mode = params.get('mode') === 'direct' ? 'direct' : 'practice';
+  const setMode = (m: 'practice' | 'direct') => setParams(m === 'direct' ? { mode: 'direct' } : {}, { replace: true });
 
   useEffect(() => {
     if (today && picked === null) setPicked(today.chunks.slice(0, 1).map((c) => c.chunk));
@@ -67,12 +72,26 @@ export function MineSentencePage() {
 
   return (
     <div className="mx-auto max-w-2xl space-y-5">
-      <PageHeader title="✍️ 내 문장 만들기" description="오늘 외운 표현 1~2개로 내 얘기를 한 문장 만들고, AI 교정을 받아 내 문장으로 저장해요. 내일부터 한국어만 보고 영어로 꺼내 봐요." back={{ to: '/', label: '홈' }} />
+      <PageHeader title="✍️ 내 문장 만들기" description="쓸 만한 문장을 골라 내 문장으로 저장해요. 내일부터 한국어만 보고 영어로 꺼내 봐요." back={{ to: '/', label: '홈' }} />
+
+      <div role="tablist" aria-label="만들기 방식" className="grid grid-cols-2 gap-1 rounded-2xl bg-surface p-1 shadow-sm ring-1 ring-line">
+        {(
+          [
+            ['practice', '🎯 연습 모드', '예문 보고 영어로 떠올리기'],
+            ['direct', '✍️ 직접 모드', '내가 쓰고 AI 교정'],
+          ] as const
+        ).map(([id, label, sub]) => (
+          <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)} data-testid={`mine-mode-${id}`} className={`rounded-xl px-2 py-2 text-center transition ${mode === id ? 'bg-brand text-white' : 'text-muted hover:bg-canvas'}`}>
+            <span className="block text-[15px] font-bold">{label}</span>
+            <span className={`block text-xs ${mode === id ? 'text-white/80' : 'text-subtle'}`}>{sub}</span>
+          </button>
+        ))}
+      </div>
 
       <Card className="space-y-4 p-5" data-testid="mine-maker">
         <div className="space-y-2">
           <p className="text-sm font-bold">
-            ① 써먹을 표현 고르기 <span className="font-normal text-subtle">(1~2개{today.dialogueTitle ? ` · ${today.dialogueTitle}` : ''})</span>
+            오늘의 표현 <span className="font-normal text-subtle">(선택 · 0~2개{today.dialogueTitle ? ` · ${today.dialogueTitle}` : ''})</span>
           </p>
           {today.chunks.length ? (
             <div className="flex flex-wrap gap-1.5">
@@ -100,7 +119,7 @@ export function MineSentencePage() {
             </div>
           ) : (
             <p className="rounded-xl bg-canvas px-3 py-2 text-sm text-muted" data-testid="mine-no-chunks">
-              오늘 외운 대화문이 아직 없어요. 표현 없이 자유롭게 써도 되고,{' '}
+              오늘 외운 대화문이 아직 없어요. 표현 없이 해도 되고,{' '}
               <Link to="/?step=dialogue" className="font-semibold text-brand">
                 📖 오늘의 대화문
               </Link>
@@ -109,12 +128,16 @@ export function MineSentencePage() {
           )}
         </div>
 
+        {mode === 'practice' ? (
+          <PracticePanel chunks={today.chunks.filter((c) => picked.includes(c.chunk)).map((c) => ({ en: c.chunk, ko: c.ko ?? '' }))} context={today.dialogueTitle ?? ''} />
+        ) : (
+        <>
         <label className="block space-y-1">
-          <span className="text-sm font-bold">② 하고 싶은 말 (한국어)</span>
+          <span className="text-sm font-bold">① 하고 싶은 말 (한국어)</span>
           <input value={ko} onChange={(e) => setKo(e.target.value)} maxLength={120} placeholder="예: 어제 너무 피곤해서 눕자마자 곯아떨어졌어." className={field} data-testid="mine-ko" />
         </label>
         <label className="block space-y-1">
-          <span className="text-sm font-bold">③ 영어로 써 보기 (한 문장)</span>
+          <span className="text-sm font-bold">② 영어로 써 보기 (한 문장)</span>
           <textarea value={en} onChange={(e) => setEn(e.target.value)} rows={2} maxLength={300} spellCheck={false} autoCorrect="off" autoCapitalize="off" placeholder="틀려도 괜찮아요. 아는 만큼 써 보세요." className={`en ${field}`} data-testid="mine-en" />
         </label>
         <div className="flex flex-wrap items-center gap-2">
@@ -129,9 +152,11 @@ export function MineSentencePage() {
             {error} — ‘교정 없이 바로 저장’으로 저장할 수 있어요.
           </p>
         )}
+        </>
+        )}
       </Card>
 
-      {fb && (
+      {mode === 'direct' && fb && (
         <Card className="space-y-4 border-brand/40 p-5" data-testid="mine-feedback">
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone={fb.natural ? 'ok' : 'warn'}>{fb.natural ? '자연스러워요' : '조금 고쳤어요'}</Badge>
@@ -177,9 +202,90 @@ export function MineSentencePage() {
             ))}
           </ul>
         ) : (
-          <p className="text-sm text-muted">아직 없어요. 상단 ＋로도 아무 화면에서나 바로 저장할 수 있어요.</p>
+          <p className="text-sm text-muted">아직 없어요. 상단 ＋ 빠른 기록으로도 아무 화면에서나 바로 저장할 수 있어요.</p>
         )}
       </Card>
     </div>
+  );
+}
+
+/** 🎯 연습 모드 — AI 한국어 예문 3개(1회) → 영어로 떠올려 보기 → 정답 확인 → 살짝 고쳐 `+ 내 문장` */
+function PracticePanel({ chunks, context }: { chunks: { en: string; ko: string }[]; context: string }) {
+  const [set, setSet] = useState<PracticeSet | null>(() => loadPracticeSet());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [wait, setWait] = useState('');
+  const draw = async (round: number) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const r = await drawKoPractice(chunks, context, round, { onWait: setWait }).finally(() => {
+      setBusy(false);
+      setWait('');
+    });
+    if (r.ok) setSet(r.set);
+    else setError(r.message);
+  };
+  return (
+    <div className="space-y-3" data-testid="practice">
+      {!set ? (
+        <div className="space-y-2">
+          <p className="text-sm text-muted">{chunks.length ? `고른 표현(${chunks.map((c) => c.en).join(' · ')})으로` : '일상에서 자주 쓰는 표현으로'} 실제로 쓸 만한 한국어 문장 3개를 받아요. 보고 영어로 먼저 말해 본 뒤 정답을 확인해요.</p>
+          <Button size="lg" className="w-full" onClick={() => void draw(1)} disabled={busy} data-testid="practice-draw">
+            {busy ? 'AI가 예문을 만드는 중…' : '✨ 한국어 예문 3개 뽑기 (AI 1회)'}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <ul className="space-y-3">
+            {set.items.map((it, i) => (
+              <PracticeCard key={`${set.round}-${i}`} n={i + 1} item={it} />
+            ))}
+          </ul>
+          <Button variant="secondary" className="w-full" onClick={() => void draw(set.round + 1)} disabled={busy} data-testid="practice-more">
+            {busy ? 'AI가 예문을 만드는 중…' : '🔄 다른 예문 3개 (AI 1회)'}
+          </Button>
+          {set.chunks.map((c) => c.en).join('|') !== chunks.map((c) => c.en).join('|') && <p className="text-center text-xs text-subtle">고른 표현이 바뀌었어요 — ‘다른 예문 3개’를 누르면 새 표현으로 만들어요.</p>}
+        </>
+      )}
+      {wait && <p className="text-center text-xs text-subtle">{wait}</p>}
+      {error && (
+        <p className="rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger" data-testid="practice-error">
+          {error} — ‘✍️ 직접 모드’나 상단 ＋ 빠른 기록은 지금도 쓸 수 있어요.
+        </p>
+      )}
+    </div>
+  );
+}
+
+function PracticeCard({ n, item }: { n: number; item: { ko: string; en: string; chunk: string } }) {
+  const [open, setOpen] = useState(false);
+  const [en, setEn] = useState(item.en);
+  const [ko, setKo] = useState(item.ko);
+  return (
+    <li className="space-y-2 rounded-2xl border border-line p-4" data-testid="practice-item" data-open={open ? '1' : '0'}>
+      <div className="flex items-center gap-2 text-xs font-bold text-subtle">
+        <span>예문 {n}</span>
+        {item.chunk && <span className="en rounded-full bg-key/60 px-2 py-0.5 text-key-ink">{item.chunk}</span>}
+      </div>
+      <p className="text-[17px] font-bold leading-snug" data-testid="practice-ko">
+        {item.ko}
+      </p>
+      {!open ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-muted">영어로 소리 내어 말해 보세요</span>
+          <Button size="sm" variant="soft" className="ml-auto" onClick={() => setOpen(true)} data-testid="practice-reveal">
+            정답 확인
+          </Button>
+        </div>
+      ) : (
+        <div className="space-y-2 rounded-xl bg-brand-soft/50 p-3">
+          <p className="text-xs font-bold text-subtle">정답 (살짝 고쳐서 저장해도 돼요)</p>
+          <textarea value={en} onChange={(e) => setEn(e.target.value)} rows={2} maxLength={300} spellCheck={false} autoCorrect="off" autoCapitalize="off" className={`en ${field} font-semibold`} data-testid="practice-en" />
+          <input value={ko} onChange={(e) => setKo(e.target.value)} maxLength={120} className={field} data-testid="practice-ko-edit" aria-label="한국어 뜻 (복습할 때 앞면)" />
+          <SaveMineButton en={en} ko={ko} label="+ 내 문장" variant="primary" size="md" className="w-full" testId="practice-save" />
+        </div>
+      )}
+    </li>
   );
 }

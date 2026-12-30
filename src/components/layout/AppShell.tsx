@@ -65,10 +65,8 @@ export function AppShell() {
     <div className="min-h-dvh lg:flex">
       {/* 넓은 화면(iPad 가로·PC) 사이드바 */}
       <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-line bg-surface px-4 py-6 lg:flex">
-        <div className="flex items-center justify-between gap-2">
-          <Logo />
-          <QuickAddButton testId="quick-add-side" />
-        </div>
+        <Logo />
+        <QuickAddButton testId="quick-add-side" wide className="mt-4" />
         <nav className="mt-7 flex flex-col gap-4" aria-label="주 메뉴">
           <div className="flex flex-col gap-1">
             {NAV_ITEMS.map((item) => (
