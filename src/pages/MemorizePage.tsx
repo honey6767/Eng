@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { contentStore, mistakeStore, repos } from '@/repositories';
+import { contentStore, mistakeStore, poolStore, repos } from '@/repositories';
 import { finishedToday } from '@/services/drill';
 import { syncMistakeLines } from '@/services/bookmarks';
 import type { MistakeItem } from '@/repositories/mistakeStore';
@@ -17,6 +17,8 @@ import { STEP_NAMES } from '@/utils/labels';
 import { wordsOf } from '@/utils/chunkMatch';
 import { useUseful } from '@/components/dialogue/UsefulPanel';
 import { AskPanel } from '@/components/questions/AskPanel';
+import { LineSaveButtons } from '@/components/mine/LineSaveButtons';
+import { normKey } from '@/repositories/mistakeStore';
 import type { AskContext } from '@/services/questions';
 import { PageHeader } from '@/components/layout/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -44,6 +46,8 @@ export function MemorizePage() {
   }, [id]);
   /** 오늘 이 대화문으로 마무리 훈련(청크 변형 대화)을 끝냈는지 */
   const drillDone = useLiveData(() => finishedToday('dialogue', id), [id]);
+  /** 내 문장(내 청크 리스트)에 이미 담긴 영어 — 줄 옆 `✓ 저장됨` 표시용 */
+  const mineKeys = useLiveData(async () => new Set((await poolStore.listChunks()).map((c) => normKey(c.en))), []);
   const [step, setStep] = useState<MemorizeStep | null>(null);
   const [levels, setLevels] = useState<Record<3 | 4, number>>(DEFAULT_BLANK_LEVELS);
   const [firstLetter, setFirstLetter] = useState(true);
@@ -323,6 +327,7 @@ export function MemorizePage() {
                   >
                     💬 질문
                   </button>
+                  {mineKeys && (step !== 5 || lineOpen) && <LineSaveButtons en={en} ko={line.korean} savedKeys={mineKeys} />}
                   {step >= 4 && (step === 4 || lineOpen) && (
                     <button
                       type="button"

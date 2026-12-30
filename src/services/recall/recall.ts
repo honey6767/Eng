@@ -1,6 +1,7 @@
 import type { MyChunk } from '@/repositories/poolStore';
 import { isSpeakDue, type SpeakStat } from '@/services/speak/speak';
 import { toDateKey } from '@/utils/date';
+import { splitSentences } from '@/services/notebook/notebook';
 
 /**
  * 🗣 한글 보고 영어로 뱉기 — 내가 만들고 저장한 '내 문장'(내 청크 리스트) 누적 복습 (순수 함수 · AI 없음)
@@ -64,4 +65,17 @@ export function studyStreak(dates: Iterable<string>, now = new Date()): number {
     d.setDate(d.getDate() - 1);
   }
   return n;
+}
+
+/**
+ * 대화문 한 줄 → 담을 수 있는 문장들 (1카드 = 1문장)
+ * 영어를 . ? ! 기준으로 나누고, 한국어 문장 수가 같으면 순서대로 짝짓는다.
+ * 한 문장짜리 줄은 줄 해석 그대로. 짝을 알 수 없으면 ko = null (직접 뜻을 다듬어 저장).
+ */
+export function lineSentences(en: string, ko: string): { en: string; ko: string | null }[] {
+  const ens = splitSentences(en);
+  const k = ko.replace(/\s+/g, ' ').trim();
+  if (ens.length <= 1) return ens.map((e) => ({ en: e, ko: k || null }));
+  const kos = splitSentences(k);
+  return ens.map((e, i) => ({ en: e, ko: kos.length === ens.length ? kos[i] : null }));
 }

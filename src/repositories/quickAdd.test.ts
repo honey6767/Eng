@@ -35,3 +35,23 @@ describe('1카드 = 1문장', () => {
     expect(saved).toEqual(['Well... I guess so.']);
   });
 });
+
+describe('대화문 줄 담기 — 북마크와는 겹쳐도 내 문장으로 저장', () => {
+  it('checkBookmarks:false 면 북마크에 있어도 저장 · 내 문장 중복은 여전히 막음', async () => {
+    const chunks: { en: string; ko: string }[] = [];
+    const deps = {
+      pool: {
+        listChunks: async () => chunks.map((c, i) => ({ id: String(i), ...c, removedAt: null, createdAt: '', updatedAt: '' })),
+        addChunk: async (en: string, ko: string) => {
+          const chunk = { id: String(chunks.length), en, ko, removedAt: null, createdAt: '', updatedAt: '' };
+          chunks.push({ en, ko });
+          return { ok: true as const, chunk, revived: false };
+        },
+      },
+      bookmarks: async () => [{ text: 'I could use a break.' }],
+    };
+    expect((await quickAdd(deps, 'I could use a break.', '좀 쉬고 싶어.')).ok).toBe(false);
+    expect(await quickAdd(deps, 'I could use a break.', '좀 쉬고 싶어.', { checkBookmarks: false })).toEqual({ ok: true, en: 'I could use a break.' });
+    expect(await quickAdd(deps, 'i could use a break', '좀 쉬고 싶어.', { checkBookmarks: false })).toMatchObject({ ok: false, reason: 'in_chunks' });
+  });
+});

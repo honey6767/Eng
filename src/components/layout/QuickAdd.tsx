@@ -25,15 +25,21 @@ export function QuickAddButton({ testId = 'quick-add', className = '' }: { testI
   );
 }
 
-function QuickAddDialog({ onClose }: { onClose: () => void }) {
+/** 빠른 추가 창 — initial로 미리 채워 열 수 있음 (대화문 줄 담기에서 뜻을 다듬을 때) */
+export function QuickAddDialog({ onClose, initial, checkBookmarks = true, onSaved }: { onClose: () => void; initial?: { en: string; ko: string; note?: string }; checkBookmarks?: boolean; onSaved?: () => void }) {
   const toast = useToast();
-  const [en, setEn] = useState('');
-  const [ko, setKo] = useState('');
+  const [en, setEn] = useState(initial?.en ?? '');
+  const [ko, setKo] = useState(initial?.ko ?? '');
   const [msg, setMsg] = useState('');
   const [busy, setBusy] = useState(false);
   const enRef = useRef<HTMLTextAreaElement>(null);
+  const koRef = useRef<HTMLInputElement>(null);
+  const focusKo = !!initial;
   useEffect(() => {
-    enRef.current?.focus();
+    if (focusKo) koRef.current?.focus();
+    else enRef.current?.focus();
+  }, [focusKo]);
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -41,10 +47,16 @@ function QuickAddDialog({ onClose }: { onClose: () => void }) {
 
   const save = async () => {
     setBusy(true);
-    const r = await quickAdd({ pool: poolStore, bookmarks: () => bookmarkStore.list() }, en, ko);
+    if (initial && !ko.trim()) {
+      setBusy(false);
+      setMsg('한국어 뜻이 있어야 복습할 수 있어요 — 이 문장의 뜻만 남겨 주세요.');
+      return;
+    }
+    const r = await quickAdd({ pool: poolStore, bookmarks: () => bookmarkStore.list() }, en, ko, { checkBookmarks });
     setBusy(false);
     if (r.ok) {
-      toast(`내 청크에 저장했어요 · ${r.en}`);
+      toast(initial ? '내 문장에 저장했어요 · 내일부터 복습에 나와요' : `내 청크에 저장했어요 · ${r.en}`);
+      onSaved?.();
       onClose();
       return;
     }
@@ -68,7 +80,7 @@ function QuickAddDialog({ onClose }: { onClose: () => void }) {
           <h2 id="quick-add-title" className="text-lg font-bold">
             ＋ 빠른 표현 추가
           </h2>
-          <p className="text-sm text-muted">좋은 표현이나 문장을 발견하면 바로 내 청크 리스트에 담아요.</p>
+          <p className="text-sm text-muted">{initial?.note ?? '좋은 표현이나 문장을 발견하면 바로 내 청크 리스트에 담아요.'}</p>
         </div>
         <label className="block text-sm font-semibold">
           영어 (청크 또는 완성 문장)
@@ -92,6 +104,7 @@ function QuickAddDialog({ onClose }: { onClose: () => void }) {
         <label className="block text-sm font-semibold">
           한국어 뜻 <span className="font-normal text-subtle">(상황·뉘앙스 메모 가능)</span>
           <input
+            ref={koRef}
             value={ko}
             onChange={(e) => setKo(e.target.value)}
             maxLength={MY_CHUNK_KO_MAX}

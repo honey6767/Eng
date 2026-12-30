@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { applySpeak } from '@/services/speak/speak';
-import { dueRecall, nextRecallDate, recallKey, studyStreak } from './recall';
+import { dueRecall, nextRecallDate, recallKey, studyStreak, lineSentences } from './recall';
 
 const now = new Date(2026, 11, 28, 10);
 const at = (d: number) => new Date(2026, 11, d, 9).toISOString();
@@ -36,5 +36,24 @@ describe('🗣 내 문장 누적 복습', () => {
     expect(studyStreak(['2026-12-28', '2026-12-27', '2026-12-26', '2026-12-24'], now)).toBe(3);
     expect(studyStreak(['2026-12-27', '2026-12-26'], now)).toBe(2);
     expect(studyStreak(['2026-12-25'], now)).toBe(0);
+  });
+});
+
+describe('lineSentences — 대화문 줄 → 1카드 = 1문장', () => {
+  it('한 문장 줄은 줄 해석 그대로', () => {
+    expect(lineSentences('I could use a break.', ' 좀 쉬고  싶어. ')).toEqual([{ en: 'I could use a break.', ko: '좀 쉬고 싶어.' }]);
+  });
+  it('영어·한국어 문장 수가 같으면 순서대로 짝', () => {
+    expect(lineSentences("Sure! I'm down for whatever.", '좋아! 난 뭐든 좋아.')).toEqual([
+      { en: 'Sure!', ko: '좋아!' },
+      { en: "I'm down for whatever.", ko: '난 뭐든 좋아.' },
+    ]);
+  });
+  it('짝을 알 수 없으면 뜻 비움(null) · 뜻이 없는 한 문장도 null', () => {
+    expect(lineSentences('Long day. I need sleep.', '긴 하루라서 자야 해.')).toEqual([
+      { en: 'Long day.', ko: null },
+      { en: 'I need sleep.', ko: null },
+    ]);
+    expect(lineSentences('Hi.', '')).toEqual([{ en: 'Hi.', ko: null }]);
   });
 });

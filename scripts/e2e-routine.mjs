@@ -259,6 +259,95 @@ try {
   await page.getByTestId('speak-intro').waitFor();
   check('바로 말하기에는 내 문장 복습 기록(rv|)이 섞이지 않음', !(await page.getByTestId('speak-intro').innerText()).includes('I could use a break'));
 
+  // ── 3. 5단계 암기 화면 줄 옆 `+ 내 문장` (AI 0회) ──
+  const ai3 = aiCalls.length;
+  const dlgs = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const req = indexedDB.open('my-english-study');
+        req.onsuccess = () => {
+          const db = req.result;
+          const r = db.transaction('dialogues').objectStore('dialogues').getAll();
+          r.onsuccess = () => (db.close(), resolve(r.result.map((d) => ({ id: d.id, title: d.title }))));
+        };
+      }),
+  );
+  const dinner = dlgs.find((d) => d.title === '저녁 메뉴 정하기');
+  const forgot = dlgs.find((d) => d.title === '깜빡한 부탁');
+  await page.goto(`${BASE}/dialogues/${encodeURIComponent(dinner.id)}/memorize`);
+  await page.getByTestId('memorize-lines').waitFor();
+  const lineLi = (i) => page.getByTestId('memorize-lines').locator(':scope > li').nth(i);
+  await lineLi(0).getByTestId('line-save').first().waitFor();
+  check('줄 옆 `+ 내 문장` 버튼 (한 문장 줄 = 1개 · 세 문장 줄 = 내 문장 1·2·3)', (await lineLi(0).getByTestId('line-save').count()) === 1 && (await lineLi(1).getByTestId('line-save').allInnerTexts()).join('|') === '+ 내 문장 1|+ 내 문장 2|+ 내 문장 3');
+  const before3 = (await activeChunks(page)).length;
+  await lineLi(0).getByTestId('line-save').tap();
+  check('누르면 영어 문장 + 그 줄의 한국어 뜻이 내 문장에 저장', await waitFor(async () => (await activeChunks(page)).some((c) => /grab a bite/i.test(c.en) && c.ko === '이따 간단히 뭐 좀 먹을래?')));
+  check('저장 후 `✓ 저장됨` (다시 누를 수 없음)', await waitFor(async () => (await lineLi(0).getByTestId('line-save').getAttribute('data-state')) === 'saved' && (await lineLi(0).locator('button[data-testid="line-save"]').count()) === 0));
+  await lineLi(1).getByTestId('line-save').nth(1).tap();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SHOTS}/routine-06-memorize-save.png` });
+  check('여러 문장 줄: 문장 2만 · 뜻도 그 문장 것만 (1카드 = 1문장)', await waitFor(async () => (await activeChunks(page)).some((c) => c.en === "I'm down for whatever." && c.ko === '난 뭐든 좋아.')));
+  check('저장한 문장만 ✓ · 나머지는 그대로', await waitFor(async () => (await lineLi(1).getByTestId('line-save').evaluateAll((els) => els.map((e) => e.dataset.state))).join() === 'idle,saved,idle'));
+  check('두 번 저장해도 내 문장은 2개만 늘어남', (await activeChunks(page)).length === before3 + 2);
+  // 북마크에 있는 줄도 내 문장으로 담을 수 있음 (복습은 내 문장에서만)
+  await page.reload();
+  await page.getByTestId('memorize-lines').waitFor();
+  await waitFor(async () => (await lineLi(0).getByTestId('line-save').getAttribute('data-state')) === 'saved');
+  check('다시 열어도 ✓ 저장됨 유지 (내 문장 목록 기준)', (await lineLi(0).getByTestId('line-save').getAttribute('data-state')) === 'saved' && (await lineLi(1).getByTestId('line-save').nth(1).getAttribute('data-state')) === 'saved');
+  // 뜻을 문장별로 못 나누는 줄 → 빠른 추가 창(채워진 채)에서 뜻 다듬기
+  //   (테스트 준비: '깜빡한 부탁' 마지막 줄 해석을 한 문장으로 바꿔 영 2문장 · 한 1문장으로)
+  await page.evaluate(
+    (id) =>
+      new Promise((resolve) => {
+        const req = indexedDB.open('my-english-study');
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('dialogues', 'readwrite');
+          const os = tx.objectStore('dialogues');
+          const r = os.get(id);
+          r.onsuccess = () => {
+            const d = r.result;
+            d.lines[3].korean = '당연하지, 지금 바로 알림 맞춰 둘게';
+            os.put(d);
+          };
+          tx.oncomplete = () => (db.close(), resolve(true));
+        };
+      }),
+    forgot.id,
+  );
+  await page.goto(`${BASE}/dialogues/${encodeURIComponent(forgot.id)}/memorize`);
+  await page.getByTestId('memorize-lines').waitFor();
+  await lineLi(3).getByTestId('line-save').first().waitFor();
+  check('영 2문장 · 한 1문장 줄은 `뜻 다듬기` 상태 (짝 모름)', (await lineLi(3).getByTestId('line-save').evaluateAll((els) => els.map((e) => e.dataset.state))).join() === 'needs-ko,needs-ko');
+  check('영·한 문장 수가 같은 줄은 문장별 뜻 그대로 (Oh no. It completely slipped my mind. ↔ 아 이런, 완전히 깜빡했어.)', (await lineLi(1).getByTestId('line-save').evaluateAll((els) => els.map((e) => e.dataset.state))).join() === 'idle,idle');
+  await lineLi(3).getByTestId('line-save').nth(1).tap();
+  await page.getByTestId('quick-add-dialog').waitFor();
+  check('빠른 추가 창이 그 문장 + 줄 해석으로 채워져 열림', (await page.getByTestId('quick-add-en').inputValue()) === "I'll set a reminder right now." && (await page.getByTestId('quick-add-ko').inputValue()) === '당연하지, 지금 바로 알림 맞춰 둘게');
+  await page.getByTestId('quick-add-ko').fill('지금 바로 알림 맞춰 둘게.');
+  await page.getByTestId('quick-add-save').tap();
+  await page.getByTestId('quick-add-dialog').waitFor({ state: 'detached' });
+  check('뜻을 다듬어 저장 → 내 문장 · 줄에 ✓', (await activeChunks(page)).some((c) => c.en === "I'll set a reminder right now." && c.ko === '지금 바로 알림 맞춰 둘게.') && (await waitFor(async () => (await lineLi(3).getByTestId('line-save').nth(1).getAttribute('data-state')) === 'saved')));
+  check('줄 담기 AI 요청 0회', aiCalls.length === ai3);
+  // 내일이 되면 홈 3단계 복습에 섞여 나옴 (저장 시각을 하루 앞으로)
+  const box3 = await meta(page, 'myChunks');
+  for (const c of Object.values(box3.items)) if (["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /grab a bite/i.test(c.en)) c.createdAt = c.updatedAt = new Date(Date.now() - DAY).toISOString();
+  await putMeta(page, 'myChunks', box3);
+  await page.goto(`${BASE}/recall`);
+  await page.getByTestId('recall-card').waitFor();
+  const kos3 = [];
+  for (let i = 0; i < 5 && (await page.getByTestId('recall-card').count()); i++) {
+    kos3.push(await page.getByTestId('recall-ko').innerText());
+    await page.getByTestId('recall-reveal').tap();
+    await page.getByTestId('recall-fast').tap();
+    await page.waitForTimeout(150);
+  }
+  check('다음 날: 담은 문장 3개가 3단계 복습 한 판에 그대로 나옴', ['이따 간단히 뭐 좀 먹을래?', '난 뭐든 좋아.', '지금 바로 알림 맞춰 둘게.'].every((k) => kos3.includes(k)), kos3.join(' | '));
+  const ids3 = Object.values(box3.items).filter((c) => ["I'll set a reminder right now.", "I'm down for whatever."].includes(c.en) || /grab a bite/i.test(c.en)).map((c) => c.id);
+  check('바로 나왔어요 → 담은 문장도 다음 복습 간격(레벨 1 · 3일 뒤)', await waitFor(async () => {
+    const st3 = (await meta(page, 'speakStats'))?.items ?? {};
+    return ids3.length === 3 && ids3.every((id) => st3[`rv|${id}`]?.level === 1);
+  }));
+
   // 더 해보기 › 추가 훈련 → 복습 탭에서 펼쳐짐
   await page.goto(`${BASE}/`);
   await page.getByTestId('course-more-toggle').tap();
